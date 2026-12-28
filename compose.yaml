@@ -1,0 +1,13 @@
+# HARFNEVIS_KEY=a-long-secret docker compose up -d
+services:
+  harfnevis:
+    build: .
+    image: ghcr.io/alinemone/harfnevis
+    restart: unless-stopped
+    ports: ["127.0.0.1:8178:8178"] # put a reverse proxy with https in front: browsers need it for the microphone
+    environment:
+      HARFNEVIS_KEY: ${HARFNEVIS_KEY:?set HARFNEVIS_KEY to a long secret}
+      HARFNEVIS_INSTALL: fa # languages to download at the first start: fa,de
+    volumes: ["data:/data"]
+volumes:
+  data:

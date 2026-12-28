@@ -1,0 +1,15 @@
+@font-face { font-family: Vazirmatn; src: url(vazirmatn.woff2) format("woff2"); font-weight: 100 900 }
+body {
+  margin: 0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; padding: 8px 24px 10px; box-sizing: border-box;
+  background: #0e1517; color: #e6eff0; font: 17px/1.7 Vazirmatn, system-ui, sans-serif; user-select: none; cursor: default;
+}
+#line { flex: 1; display: flex; align-items: center; gap: 18px; min-height: 0 }
+#modes { display: flex; gap: 6px; overflow: hidden }
+#modes button { font: inherit; font-size: 13px; line-height: 24px; padding: 0 12px; border: 0; border-radius: 8px; background: #1f2c30; color: #93a7ac; cursor: pointer; white-space: nowrap }
+#modes button:hover { color: #e6eff0 }
+#modes [aria-pressed=true] { background: #35b3b0; color: #06201f }
+#dot { flex: none; width: 18px; height: 18px; border-radius: 50%; background: #ef6b81; box-shadow: 0 0 0 calc(var(--level, 0) * 14px) #ef6b8140; transition: box-shadow .1s }
+.finishing #dot { background: #35b3b0; box-shadow: none }
+/* Two lines, with the newest words always in sight. */
+p { flex: 1; margin: 0; max-height: 58px; overflow: hidden; display: flex; flex-direction: column; justify-content: end; overflow-wrap: anywhere }
+.hint { color: #93a7ac }

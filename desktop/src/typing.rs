@@ -1,0 +1,65 @@
+//! Puts text into whatever program has the focus.
+
+use std::time::Duration;
+
+use anyhow::{Result, anyhow};
+use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+
+/// The V key itself: with a Persian keyboard layout there is no letter "v" to press.
+#[cfg(target_os = "windows")]
+const V: Key = Key::Other(0x56);
+#[cfg(target_os = "macos")]
+const V: Key = Key::Other(9);
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+const V: Key = Key::Unicode('v');
+
+#[cfg(target_os = "macos")]
+const PASTE_WITH: Key = Key::Meta;
+#[cfg(not(target_os = "macos"))]
+const PASTE_WITH: Key = Key::Control;
+
+pub struct Typist {
+    enigo: Enigo,
+    paste: bool,
+}
+
+impl Typist {
+    pub fn new(paste: bool) -> Result<Typist> {
+        let enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("this system does not allow typing into other programs: {e}"))?;
+        Ok(Typist { enigo, paste })
+    }
+
+    pub fn write(&mut self, text: &str) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        // For tests: into a file instead of the program in front.
+        #[cfg(debug_assertions)]
+        if let Some(path) = std::env::var_os("HARFNEVIS_TYPE_FILE") {
+            use std::io::Write;
+            return Ok(std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(text.as_bytes())?);
+        }
+        // Keys of the shortcut that are still held would turn the text into commands.
+        for k in [Key::Control, Key::Alt, Key::Shift, Key::Meta] {
+            let _ = self.enigo.key(k, Direction::Release);
+        }
+        if self.paste { self.paste(text) } else { self.enigo.text(text).map_err(|e| anyhow!("cannot type: {e}")) }
+    }
+
+    fn paste(&mut self, text: &str) -> Result<()> {
+        let mut clipboard = arboard::Clipboard::new()?;
+        let before = clipboard.get_text().ok();
+        clipboard.set_text(text)?;
+        std::thread::sleep(Duration::from_millis(40));
+        self.enigo.key(PASTE_WITH, Direction::Press)?;
+        let pressed = self.enigo.key(V, Direction::Click);
+        self.enigo.key(PASTE_WITH, Direction::Release)?;
+        pressed?;
+        // The program reads the clipboard a moment later; then the user's own content comes back.
+        std::thread::sleep(Duration::from_millis(400));
+        if let Some(b) = before {
+            clipboard.set_text(b)?;
+        }
+        Ok(())
+    }
+}
