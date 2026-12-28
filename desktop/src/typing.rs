@@ -18,6 +18,25 @@ const PASTE_WITH: Key = Key::Meta;
 #[cfg(not(target_os = "macos"))]
 const PASTE_WITH: Key = Key::Control;
 
+/// Releasing a key that nobody holds can open a menu (Alt, the Windows key).
+#[cfg(target_os = "windows")]
+fn held(key: Key) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_SHIFT};
+    let code = match key {
+        Key::Control => VK_CONTROL,
+        Key::Alt => VK_MENU,
+        Key::Shift => VK_SHIFT,
+        _ => VK_LWIN,
+    };
+    // SAFETY: a plain Win32 call.
+    unsafe { GetAsyncKeyState(i32::from(code)) < 0 }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn held(_: Key) -> bool {
+    true
+}
+
 pub struct Typist {
     enigo: Enigo,
     paste: bool,
@@ -40,7 +59,7 @@ impl Typist {
             return Ok(std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(text.as_bytes())?);
         }
         // Keys of the shortcut that are still held would turn the text into commands.
-        for k in [Key::Control, Key::Alt, Key::Shift, Key::Meta] {
+        for k in [Key::Control, Key::Alt, Key::Shift, Key::Meta].into_iter().filter(|k| held(*k)) {
             let _ = self.enigo.key(k, Direction::Release);
         }
         if self.paste { self.paste(text) } else { self.enigo.text(text).map_err(|e| anyhow!("cannot type: {e}")) }

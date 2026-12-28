@@ -548,7 +548,7 @@ function settings() {
     const mouse = e => {
       if (!MOUSE[e.button]) return
       e.preventDefault() // no scrolling circle, no going back
-      if (e.type === 'mousedown') set(MOUSE[e.button])
+      if (e.type === 'mouseup') set(MOUSE[e.button]) // once released: from then on the button is ours
     }
     const box = h('input.hotkey', { value: value && hotkeyName(value), readOnly: true, placeholder: t('s_hotkey_new'), 'aria-label': t('s_hotkey'), onmousedown: mouse, onmouseup: mouse, onauxclick: mouse, onkeydown: e => {
       if (e.key === 'Tab') return

@@ -26,6 +26,19 @@ impl Button {
     }
 }
 
+/// Decides what to keep from other programs: the button going down, and coming up only if they did not see it go
+/// down. A lost release would leave the button held for the whole system.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[derive(Default)]
+struct Taken(std::cell::Cell<bool>);
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+impl Taken {
+    fn take(&self, down: bool) -> bool {
+        self.0.replace(down) || down
+    }
+}
+
 /// Listens until dropped.
 pub struct Grab {
     stop: Arc<AtomicBool>,
@@ -67,14 +80,15 @@ mod system {
     use anyhow::{Result, bail};
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, HC_ACTION, KillTimer, MSG, MSLLHOOKSTRUCT, PM_REMOVE, PeekMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx,
         WH_MOUSE_LL, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP, WaitMessage,
     };
 
-    use super::Button;
+    use super::{Button, Taken};
 
-    type Handler = (Button, Box<dyn Fn(bool)>);
+    type Handler = (Button, Box<dyn Fn(bool)>, Taken);
 
     thread_local! {
         // Windows calls the hook on the thread that installed it.
@@ -95,7 +109,7 @@ mod system {
             };
             let mine = event.is_some_and(|(button, down)| {
                 HANDLER.with_borrow(|h| match h {
-                    Some((b, on)) if *b == button => {
+                    Some((b, on, taken)) if *b == button && taken.take(down) => {
                         on(down);
                         true
                     }
@@ -111,9 +125,11 @@ mod system {
     }
 
     pub fn listen(button: Button, on: impl Fn(bool) + 'static, stop: &AtomicBool, ready: impl FnOnce()) -> Result<()> {
-        HANDLER.set(Some((button, Box::new(on))));
+        HANDLER.set(Some((button, Box::new(on), Taken::default())));
         // SAFETY: plain Win32 calls; the hook is removed on the thread that installed it, before it ends.
         unsafe {
+            // All mouse input waits for this thread, also while recognition keeps the processor busy.
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
             let h = SetWindowsHookExW(WH_MOUSE_LL, Some(hook), GetModuleHandleW(std::ptr::null()), 0);
             if h.is_null() {
                 bail!("Windows refused to watch the mouse: {}", std::io::Error::last_os_error());
@@ -144,7 +160,7 @@ mod system {
     use core_foundation::runloop::{CFRunLoop, kCFRunLoopDefaultMode};
     use core_graphics::event::{CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType, CallbackResult, EventField};
 
-    use super::Button;
+    use super::{Button, Taken};
 
     pub fn listen(button: Button, on: impl Fn(bool) + 'static, stop: &AtomicBool, ready: impl FnOnce()) -> Result<()> {
         let number = match button {
@@ -152,6 +168,7 @@ mod system {
             Button::Back => 3,
             Button::Forward => 4,
         };
+        let taken = Taken::default();
         CGEventTap::with_enabled(
             CGEventTapLocation::HID,
             CGEventTapPlacement::HeadInsertEventTap,
@@ -161,11 +178,15 @@ mod system {
                 if event.get_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER) != number {
                     return CallbackResult::Keep;
                 }
-                match kind {
-                    CGEventType::OtherMouseDown => on(true),
-                    CGEventType::OtherMouseUp => on(false),
+                let down = match kind {
+                    CGEventType::OtherMouseDown => true,
+                    CGEventType::OtherMouseUp => false,
                     _ => return CallbackResult::Keep,
+                };
+                if !taken.take(down) {
+                    return CallbackResult::Keep;
                 }
+                on(down);
                 CallbackResult::Drop
             },
             || {
@@ -228,24 +249,76 @@ mod system {
     }
 }
 
+#[cfg(all(test, any(target_os = "windows", target_os = "macos")))]
+mod taken {
+    use super::Taken;
+
+    #[test]
+    fn a_release_is_kept_only_after_its_press() {
+        let t = Taken::default();
+        assert!(!t.take(false), "pressed before the grab: the release must get through");
+        assert!(t.take(true) && t.take(false));
+        assert!(!t.take(false));
+    }
+}
+
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
-    use super::*;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, mouse_event};
+    use std::time::{Duration, Instant};
 
-    /// Sends a real click of a side button, which the grab swallows. Needs a desktop: cargo test -- --ignored
+    use super::*;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, mouse_event};
+
+    fn click(flags: u32) {
+        // SAFETY: a plain Win32 call.
+        unsafe { mouse_event(flags, 0, 0, if flags & (MOUSEEVENTF_XDOWN | MOUSEEVENTF_XUP) != 0 { 2 } else { 0 }, 0) }
+    }
+
+    /// Sends real clicks of a side button, which the grab swallows. All mouse input of the computer passes through the
+    /// grab, so it must answer at once: any delay makes the whole system feel frozen.
+    /// Needs a desktop: cargo test -- --ignored
     #[test]
     #[ignore]
-    fn takes_a_side_button() {
+    fn takes_a_side_button_at_once() {
+        let (tx, rx) = channel();
+        let grab = Grab::new(Button::Forward, move |down| tx.send((down, Instant::now())).unwrap()).unwrap();
+        let mut worst = Duration::ZERO;
+        for i in 0..12 {
+            std::thread::sleep(Duration::from_millis(40 + i * 7));
+            for (flag, down) in [(MOUSEEVENTF_XDOWN, true), (MOUSEEVENTF_XUP, false)] {
+                let sent = Instant::now();
+                click(flag);
+                let (got, at) = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+                assert_eq!(got, down);
+                worst = worst.max(at.duration_since(sent));
+            }
+        }
+        println!("slowest answer: {worst:?}");
+        let stopping = Instant::now();
+        drop(grab);
+        println!("stopped in {:?}", stopping.elapsed());
+        assert!(worst < Duration::from_millis(30), "{worst:?}");
+    }
+
+    /// Choosing a button in the settings starts the grab while that button is still down. Its release must get through:
+    /// otherwise Windows believes the button is held for ever, and every click goes to the window it was pressed in.
+    #[test]
+    #[ignore]
+    fn lets_go_of_a_button_that_was_already_down() {
+        const FORWARD: i32 = 6; // VK_XBUTTON2
+        // SAFETY: a plain Win32 call.
+        let held = || unsafe { GetAsyncKeyState(FORWARD) } < 0;
+        click(MOUSEEVENTF_XDOWN);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(held(), "the test could not press the button");
         let (tx, rx) = channel();
         let grab = Grab::new(Button::Forward, move |down| tx.send(down).unwrap()).unwrap();
-        // SAFETY: a plain Win32 call.
-        unsafe {
-            mouse_event(MOUSEEVENTF_XDOWN, 0, 0, 2, 0);
-            mouse_event(MOUSEEVENTF_XUP, 0, 0, 2, 0);
-        }
-        let wait = std::time::Duration::from_secs(3);
-        assert_eq!((rx.recv_timeout(wait), rx.recv_timeout(wait)), (Ok(true), Ok(false)));
-        drop(grab); // must end by itself
+        click(MOUSEEVENTF_XUP);
+        std::thread::sleep(Duration::from_millis(100));
+        let stuck = held();
+        drop(grab);
+        click(MOUSEEVENTF_XUP); // leave the computer as it was
+        assert!(!stuck, "Windows still thinks the button is down");
+        assert_eq!(rx.try_iter().count(), 0);
     }
 }
