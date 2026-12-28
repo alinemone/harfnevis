@@ -31,7 +31,7 @@ use tower_http::services::ServeFile;
 use crate::app::{App, Keep, Settings};
 use crate::audio::{AudioReader, EXTENSIONS, known_extension, level};
 use crate::engine::{available, model_named};
-use crate::text::{Word, export, join_words, plain, segments, srt, vtt};
+use crate::text::{Word, corrected, export, join_words, plain, segments, srt, vtt};
 
 const GB: usize = 1 << 30;
 const COOKIE: &str = "harfnevis";
@@ -101,9 +101,11 @@ pub fn router(app: Arc<App>, config: Config) -> Router {
         .route("/api/state", get(state))
         .route("/api/settings", put(set_settings))
         .route("/api/events", get(events))
+        .route("/api/dictation/toggle", post(toggle_dictation))
         .route("/api/items", get(items).post(upload))
         .route("/api/items/{id}", get(one_item).patch(rename).delete(delete_item))
         .route("/api/items/{id}/segments/{n}", patch(edit_segment))
+        .route("/api/items/{id}/text", put(edit_text))
         .route("/api/items/{id}/media", get(media))
         .route("/api/items/{id}/export/{format}", get(export_item))
         .route("/api/items/{id}/retry", post(retry))
@@ -260,6 +262,12 @@ async fn events(State(s): S) -> Sse<impl Stream<Item = Result<Event, Infallible>
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+/// Starts or stops dictation in the desktop app, which listens for this event.
+async fn toggle_dictation(State(s): S) -> Json<Value> {
+    s.app.send(json!({"type": "toggle_dictation"}));
+    Json(json!({}))
+}
+
 #[derive(Deserialize)]
 struct ListQuery {
     before: Option<i64>,
@@ -336,6 +344,17 @@ async fn edit_segment(State(s): S, Path((id, n)): Path<(i64, i64)>, Json(t): Jso
     let text = t.text.split_whitespace().collect::<Vec<_>>().join(" ");
     let done = blocking(move || Ok(s.app.store.edit_segment(id, n, &text)? && s.app.announce(id)?.is_some())).await?;
     if done { Ok(Json(json!({}))) } else { Err(not_found()) }
+}
+
+/// The whole transcript, corrected by hand.
+async fn edit_text(State(s): S, Path(id): Path<i64>, Json(t): Json<Text>) -> Reply<Json<Value>> {
+    let done = blocking(move || {
+        let store = &s.app.store;
+        let Some(item) = store.get(id)?.filter(|i| i.status == "done") else { return Ok(false) };
+        store.finish(id, &item.lang, item.duration, &corrected(&store.segments(id)?, &t.text))?;
+        Ok(s.app.announce(id)?.is_some())
+    });
+    if done.await? { Ok(Json(json!({}))) } else { Err(not_found()) }
 }
 
 async fn delete_item(State(s): S, Path(id): Path<i64>) -> Reply<Json<Value>> {

@@ -87,6 +87,55 @@ pub fn plain(segs: &[Segment]) -> String {
     s
 }
 
+/// The whole text corrected by hand: every segment keeps its time and gets the words that now stand in its place.
+pub fn corrected(segs: &[Segment], text: &str) -> Vec<Segment> {
+    let old: Vec<(usize, &str)> = segs.iter().enumerate().flat_map(|(i, s)| s.text.split_whitespace().map(move |w| (i, w))).collect();
+    let new: Vec<&str> = text.split_whitespace().collect();
+    let same = |(a, b): &(&(usize, &str), &&str)| a.1 == **b;
+    let head = old.iter().zip(&new).take_while(same).count();
+    let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(same).count();
+    let (a, b) = (&old[head..old.len() - tail], &new[head..new.len() - tail]);
+    // Longest common subsequence of what is between.
+    let width = b.len() + 1;
+    let mut common = vec![0u32; (a.len() + 1) * width];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            common[i * width + j] = if a[i].1 == b[j] { common[(i + 1) * width + j + 1] + 1 } else { common[(i + 1) * width + j].max(common[i * width + j + 1]) };
+        }
+    }
+    let mut parts: Vec<Vec<&str>> = vec![Vec::new(); segs.len()];
+    old[..head].iter().for_each(|(s, w)| parts[*s].push(w));
+    let (mut i, mut j) = (0, 0);
+    while j < b.len() {
+        if i < a.len() && a[i].1 == b[j] {
+            parts[a[i].0].push(b[j]);
+            (i, j) = (i + 1, j + 1);
+        } else if i < a.len() && common[(i + 1) * width + j] > common[i * width + j + 1] {
+            i += 1;
+        } else {
+            // A new word stands where the next old one was.
+            let at = a.get(i).or(a.last()).or(old.get(head.saturating_sub(1))).map_or(0, |(s, _)| *s);
+            if let Some(p) = parts.get_mut(at) {
+                p.push(b[j]);
+            }
+            j += 1;
+            if i < a.len() && a.len() - i > b.len() - j {
+                i += 1;
+            }
+        }
+    }
+    old[old.len() - tail..].iter().for_each(|(s, w)| parts[*s].push(w));
+    let mut out: Vec<Segment> = Vec::new();
+    for (s, words) in segs.iter().zip(parts) {
+        let text = words.join(" ");
+        if !text.is_empty() {
+            let words = if text == s.text { s.words.clone() } else { Vec::new() };
+            out.push(Segment { text, words, ..s.clone() });
+        }
+    }
+    out
+}
+
 fn stamp(t: f32, sep: char) -> String {
     let ms = (f64::from(t.max(0.0)) * 1000.0).round() as u64;
     format!("{:02}:{:02}:{:02}{sep}{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
@@ -153,6 +202,21 @@ mod tests {
     fn long_sentences_are_cut() {
         let words: Vec<Word> = (0..40).map(|i| w("کلمه", i as f32 * 0.5, i as f32 * 0.5 + 0.4)).collect();
         assert!(segments(&words).iter().all(|s| s.end - s.start <= 7.0));
+    }
+
+    #[test]
+    fn corrections_keep_the_times() {
+        let words = |t: f32, s: &str| s.split(' ').map(|x| w(x, t, t + 0.1)).collect::<Vec<_>>();
+        let segs: Vec<Segment> = [(0.0, "سلام دنیا خوبی"), (5.0, "این متن قلط است"), (9.0, "پایان کار")]
+            .map(|(t, s)| Segment { start: t, end: t + 1.0, text: s.into(), para: t == 0.0, words: words(t, s) })
+            .to_vec();
+        let texts = |x: &str| corrected(&segs, x).iter().map(|s| (s.start, s.text.clone(), s.words.is_empty())).collect::<Vec<_>>();
+        let same = |t: f32, s: &str| (t, s.to_string(), false);
+        assert_eq!(texts("سلام دنیا خوبی\nاین متن غلط است پایان کار"), [same(0.0, "سلام دنیا خوبی"), (5.0, "این متن غلط است".into(), true), same(9.0, "پایان کار")]);
+        assert_eq!(texts("سلام دنیا خوبی پایان کار"), [same(0.0, "سلام دنیا خوبی"), same(9.0, "پایان کار")]);
+        assert_eq!(texts("سلام دنیا خوبی این متن قلط است پایان کار خوب ما"), [same(0.0, "سلام دنیا خوبی"), same(5.0, "این متن قلط است"), (9.0, "پایان کار خوب ما".into(), true)]);
+        assert_eq!(texts("چیز دیگر").iter().map(|t| t.1.as_str()).collect::<Vec<_>>().join(" "), "چیز دیگر");
+        assert!(texts("").is_empty() && corrected(&[], "x").is_empty());
     }
 
     #[test]

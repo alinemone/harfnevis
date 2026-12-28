@@ -3,7 +3,7 @@
 /// Helps the recognizer to hear SQL rather than everyday English.
 pub const VOCABULARY: &[&str] = &[
     "select star from", "select", "from", "where", "inner join", "left join", "right join", "group by", "order by", "having", "limit", "offset", "distinct",
-    "insert into", "values", "update", "set", "delete from", "is null", "is not null", "equals", "underscore", "asterisk", "varchar", "coalesce", "descending",
+    "insert into", "values", "update", "set", "delete from", "is null", "is not null", "equals", "underscore", "underline", "asterisk", "varchar", "coalesce", "descending",
     "ascending", "semicolon", "open paren", "close paren", "count star", "between", "union all", "primary key", "create table", "alter table",
 ];
 
@@ -18,6 +18,14 @@ const PHRASES: &[(&str, &str)] = &[
     ("semi colon", ";"),
     ("underscore", "_"),
     ("under score", "_"),
+    ("underscores", "_"),
+    ("under a score", "_"),
+    ("under the score", "_"),
+    ("underline", "_"),
+    ("underlined", "_"),
+    ("under line", "_"),
+    ("under a line", "_"),
+    ("under the line", "_"),
     ("percent", "%"),
     ("percent sign", "%"),
     ("plus", "+"),
@@ -70,6 +78,15 @@ const PHRASES: &[(&str, &str)] = &[
     ("select all from", "select * from"),
     ("select start from", "select * from"),
     ("select a star from", "select * from"),
+    ("select a start from", "select * from"),
+    ("select stars from", "select * from"),
+    ("select the star from", "select * from"),
+    ("select store from", "select * from"),
+    ("selector from", "select * from"),
+    ("isno", "is null"),
+    ("is no", "is null"),
+    ("is nul", "is null"),
+    ("is not no", "is not null"),
     ("order buy", "order by"),
     ("group buy", "group by"),
 ];
@@ -187,7 +204,63 @@ pub fn from_speech(text: &str, names: &[String]) -> String {
             i += 1;
         }
     }
-    write(&calls(tokens))
+    write(&calls(known_names(tokens, names)))
+}
+
+/// The user's names as the recognizer should expect to hear them: "user_providers" as "user providers".
+pub fn spoken_names(names: &[String]) -> Vec<String> {
+    names.iter().map(|n| n.split(['_', '.']).collect::<Vec<_>>().join(" ")).collect()
+}
+
+fn letters(s: &str) -> Vec<char> {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+fn distance(a: &[char], b: &[char]) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut corner = std::mem::replace(&mut row[0], i + 1);
+        for (j, y) in b.iter().enumerate() {
+            let next = (corner + usize::from(x != y)).min(row[j] + 1).min(row[j + 1] + 1);
+            corner = std::mem::replace(&mut row[j + 1], next);
+        }
+    }
+    row[b.len()]
+}
+
+/// Puts the user's names where nearly the same was heard: "salamate user provider" is "salamgate.user_providers".
+fn known_names(tokens: Vec<String>, names: &[String]) -> Vec<String> {
+    let names: Vec<(&String, Vec<char>)> = names.iter().filter(|n| n.is_ascii() && !n.contains(' ')).map(|n| (n, letters(n))).filter(|(_, l)| l.len() >= 5).collect();
+    let word = |t: &String| t.starts_with(|c: char| c.is_ascii_alphabetic()) && !CLAUSES.contains(&t.as_str()) && !FUNCTIONS.contains(&t.as_str());
+    let (mut out, mut i, mut quoted) = (Vec::new(), 0, false);
+    while i < tokens.len() {
+        quoted ^= tokens[i] == "'";
+        let mut best: Option<(usize, usize, &String)> = None; // mistakes, tokens, name
+        if !quoted && word(&tokens[i]) {
+            let run = tokens[i..].iter().take(12).take_while(|t| word(t) || *t == "_" || *t == ".").count();
+            for len in (1..=run).filter(|n| word(&tokens[i + n - 1])) {
+                let heard = letters(&tokens[i..i + len].concat());
+                for (name, l) in &names {
+                    let d = distance(&heard, l);
+                    // One mistake in every five letters; a short name must be exact.
+                    if d <= l.len() / 5 * usize::from(l.len() >= 6) && best.is_none_or(|(bd, bl, _)| (d, bl) < (bd, len)) {
+                        best = Some((d, len, name));
+                    }
+                }
+            }
+        }
+        match best {
+            Some((_, len, name)) => {
+                out.push(name.clone());
+                i += len;
+            }
+            None => {
+                out.push(tokens[i].clone());
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 /// "count star" -> count(*), "sum of price" -> sum(price)
@@ -246,6 +319,24 @@ mod tests {
         for p in ["Select the best option from the list.", "Update the document and set a date.", "Select one from these, please.", "Hello world.", ""] {
             assert!(!is_query(p), "{p}");
         }
+    }
+
+    /// As really heard by the recognizer.
+    #[test]
+    fn heard_wrong() {
+        let names = ["user_providers", "salamgate", "created_at"].map(String::from);
+        for (heard, names, want) in [
+            ("Select a start from user underline providers", &names[..0], "select * from user_providers"),
+            ("user underline provider under a score id", &names[..0], "user_provider_id"),
+            ("select star from salamate user providers", &names[..], "select * from salamgate user_providers"),
+            ("select star from salam gate dot user underline provider where created underline at is null", &names[..], "select * from salamgate.user_providers where created_at is null"),
+            ("where created underline at isno limit 10", &names[..0], "where created_at is null limit 10"),
+            ("select star from users where user id equals five", &names[..], "select * from users where user id = 5"),
+        ] {
+            assert_eq!(from_speech(heard, names), want, "{heard}");
+        }
+        let full = ["salamgate.user_providers".to_string()];
+        assert_eq!(from_speech("select star from salamate user providers limit ten", &full), "select * from salamgate.user_providers limit 10");
     }
 
     #[test]

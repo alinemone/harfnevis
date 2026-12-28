@@ -52,6 +52,8 @@ pub struct Dictation {
     pub paste: bool,
     /// Keep dictated texts in the archive.
     pub save: bool,
+    /// Show only a small button while listening, without the text.
+    pub compact: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -68,7 +70,7 @@ impl Default for Settings {
 
 impl Default for Dictation {
     fn default() -> Dictation {
-        Dictation { hotkey: "Ctrl+Alt+Space".into(), mode: String::new(), shortcuts: vec![], hold: false, paste: false, save: true }
+        Dictation { hotkey: "Ctrl+Alt+Space".into(), mode: String::new(), shortcuts: vec![], hold: false, paste: false, save: true, compact: false }
     }
 }
 

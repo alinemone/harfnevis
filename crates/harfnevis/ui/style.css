@@ -89,6 +89,8 @@ main { width: 100%; max-width: 860px; margin: 0 auto; padding: 32px 24px 64px }
 .stage { display: grid; grid-template-rows: auto 1fr auto; min-height: min(520px, 68dvh); padding: 0; overflow: hidden }
 .stage .top { display: flex; gap: 8px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line) }
 .paper { padding: 24px; font-size: 1.3rem; line-height: 2; overflow: auto; max-height: 56dvh; white-space: pre-wrap; overflow-wrap: anywhere }
+.take { outline: none; border-radius: 6px; cursor: text }
+.take:focus { background: var(--sunk); box-shadow: 0 0 0 4px var(--sunk) }
 .paper .open { color: var(--dim) }
 .paper .hint { color: var(--dim); font-size: 1rem; white-space: normal }
 .deck { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 12px 20px 20px }

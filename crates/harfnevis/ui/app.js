@@ -216,9 +216,31 @@ function waves(canvases) {
 }
 
 function speak() {
-  let before = '', words = [], lastItem = null, spoken = ''
-  const text = h('span'), open = h('span.open'), hint = h('p.hint', null, t(local ? 'speak_hint' : 'speak_hint_remote'))
-  const paper = h('div.paper', null, hint, text, open)
+  // Every recording is a piece of text of its own, which can be corrected in place, also while speaking.
+  let take = null, lastItem = null, spoken = ''
+  const open = h('span.open'), hint = h('p.hint', null, t(local ? 'speak_hint' : 'speak_hint_remote'), ' ', t('speak_edit'))
+  const paper = h('div.paper', null, hint, open)
+  const takes = () => [...paper.querySelectorAll('.take')]
+  const allText = () => takes().map(x => x.textContent.trim()).filter(Boolean).join('\n')
+
+  function newTake() {
+    const e = h('span.take', { spellcheck: false, role: 'textbox', 'aria-multiline': 'true', 'aria-label': t('edit') })
+    e.setAttribute('contenteditable', 'plaintext-only')
+    if (e.contentEditable !== 'plaintext-only') e.contentEditable = 'true'
+    e.oninput = () => { e.edited = true }
+    e.onblur = () => keep(e)
+    if (takes().length) open.before('\n')
+    open.before(e)
+    return e
+  }
+  /** Corrections also go to the archive. */
+  const keep = act(async e => {
+    if (!e.edited || !e.item) return
+    e.edited = false
+    await api(`/api/items/${e.item}/text`, 'PUT', { text: e.textContent })
+    e.corrected = true
+    toast(t('saved'))
+  })
   const select = languageSelect(S.languages, S.settings.language, ['auto', t('auto')])
   const status = h('span.dim.small.grow', { role: 'status' })
   const link = h('a.button.quiet', { hidden: true }, t('open_item'))
@@ -227,13 +249,13 @@ function speak() {
   const wave = waves([a, b])
 
   const paint = () => {
-    text.textContent = before + joinWords(words).trimStart()
-    hint.hidden = !!(text.textContent || open.textContent || recorder)
+    const text = allText()
+    hint.hidden = !!(text || open.textContent || recorder)
     // Before the first word: the side the chosen language starts from.
-    paper.dir = hint.hidden ? dirOf(text.textContent + open.textContent, spoken || (select.value === 'auto' ? '' : select.value)) : document.documentElement.dir
+    paper.dir = hint.hidden ? dirOf(text + open.textContent, spoken || (select.value === 'auto' ? '' : select.value)) : document.documentElement.dir
     link.hidden = !lastItem
     if (lastItem) link.href = '#/item/' + lastItem
-    paper.scrollTop = paper.scrollHeight
+    if (!paper.contains(document.activeElement)) paper.scrollTop = paper.scrollHeight
   }
   const recording = isOn => {
     mic.classList.toggle('on', isOn)
@@ -254,9 +276,7 @@ function speak() {
 
   async function begin() {
     mic.disabled = true
-    before = text.textContent.trim()
-    if (before) before += '\n'
-    words = []
+    take = newTake()
     spoken = ''
     lastItem = null
     recorder = new Recorder({
@@ -265,10 +285,18 @@ function speak() {
       level(x) { wave.push(x); mic.style.setProperty('--level', x) },
       event(e) {
         if (e.type === 'ready') spoken = e.lang
-        else if (e.type === 'commit') { words = words.concat(e.words); open.textContent = '' }
-        else if (e.type === 'replace') words = e.words
-        else if (e.type === 'partial') open.textContent = words.length || before ? joinWords(e.words) : joinWords(e.words).trimStart()
-        else if (e.type === 'done') { lastItem = e.item; return ended() }
+        else if (e.type === 'commit') {
+          const more = joinWords(e.words)
+          // Added at the end, so that the cursor of someone correcting stays where it is.
+          take.append(take.textContent ? more : more.trimStart())
+          open.textContent = ''
+        } else if (e.type === 'replace') { if (!take.edited) take.textContent = joinWords(e.words).trimStart() }
+        else if (e.type === 'partial') open.textContent = take.textContent ? joinWords(e.words) : joinWords(e.words).trimStart()
+        else if (e.type === 'done') {
+          take.item = lastItem = e.item
+          if (document.activeElement !== take) keep(take)
+          return ended()
+        }
         else if (e.type === 'error') return ended(e.message)
         paint()
       },
@@ -289,13 +317,19 @@ function speak() {
     mic.disabled = true
     status.textContent = t('finishing')
   }
-  leave = () => { recorder?.stop(); recorder = null }
+  leave = () => { takes().forEach(keep); recorder?.stop(); recorder = null }
 
   show(
     h('section.card.stage', null,
       h('div.top', null, select, status, link,
-        iconButton('copy', t('copy'), () => text.textContent && copy(text.textContent.trim())),
-        iconButton('trash', t('clear'), () => { before = ''; words = []; open.textContent = ''; lastItem = null; paint() })),
+        iconButton('copy', t('copy'), () => allText() && copy(allText())),
+        iconButton('trash', t('clear'), () => {
+          paper.replaceChildren(hint, open)
+          open.textContent = ''
+          lastItem = null
+          if (recorder) take = newTake()
+          paint()
+        })),
       paper,
       h('div.deck', null, a, mic, b)),
     h('div.row.under', null, fileButton(), h('span.dim.small.hover', null, t('files_hint'))),
@@ -585,6 +619,7 @@ function settings() {
       S.languages.includes('en') && h('p.dim.small', null, t('sql_hint'), ' ', h('code', null, 'select star from users where id equals five'), ' ← ', h('code', null, 'select * from users where id = 5')),
       check(s.dictation.hold, t('s_hold'), null, v => dictate({ hold: v })),
       check(s.dictation.paste, t('s_paste'), t('s_paste_hint'), v => dictate({ paste: v })),
+      check(s.dictation.compact, t('s_compact'), t('s_compact_hint'), v => dictate({ compact: v })),
       check(s.dictation.save, t('s_dict_save'), null, v => dictate({ save: v }))),
     card(t('s_lang'), t('s_lang_hint'), h('div', null, lang)),
     card(t('s_vocab'), t('s_vocab_hint'), vocab),

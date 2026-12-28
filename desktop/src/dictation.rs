@@ -103,6 +103,7 @@ fn dictate(app: &App, chunks: Receiver<Vec<f32>>, settings: &Dictation, mode: &s
     let mut opt = app.recognition(if sql { "en" } else { mode });
     let names = opt.vocabulary.clone();
     if sql {
+        opt.vocabulary = sql::spoken_names(&names);
         opt.vocabulary.extend(sql::VOCABULARY.iter().map(ToString::to_string));
     }
     let rewrite = move |text: &str| if sql { sql::from_speech(text, &names) } else { text.trim_start().to_string() };

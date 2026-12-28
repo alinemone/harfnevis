@@ -25,6 +25,7 @@ use dictation::Command;
 /// Fixed, so that other programs can be set up to use it.
 const PORT: u16 = 8178;
 const OVERLAY: (f64, f64) = (520.0, 136.0);
+const OVERLAY_SMALL: (f64, f64) = (148.0, 52.0);
 
 type Commands = Mutex<Sender<Command>>;
 /// The mouse buttons in use as shortcuts.
@@ -44,20 +45,46 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-/// At the bottom of the screen the mouse is on, without taking the focus from the program being typed into.
-fn show_overlay(app: &AppHandle, visible: bool) {
-    let Some(w) = app.get_webview_window("overlay") else { return };
+/// Where the small window was put by the program, to tell when the user moves it.
+type Placed = Mutex<Option<PhysicalPosition<i32>>>;
+
+fn overlay_file(app: &App) -> std::path::PathBuf {
+    app.data.join("overlay.json")
+}
+
+/// Remembers where the user dragged the small window.
+fn keep_position(handle: &AppHandle, app: &App) {
+    let Some(at) = handle.get_webview_window("overlay").and_then(|w| w.outer_position().ok()) else { return };
+    if *handle.state::<Placed>().lock().unwrap_or_else(|e| e.into_inner()) != Some(at)
+        && let Err(e) = std::fs::write(overlay_file(app), json!([at.x, at.y]).to_string())
+    {
+        eprintln!("overlay position: {e}");
+    }
+}
+
+/// Where the user left it, or in the lower right corner of the screen the mouse is on. It never takes the focus from
+/// the program being typed into.
+fn show_overlay(handle: &AppHandle, app: &App, visible: bool) {
+    let Some(w) = handle.get_webview_window("overlay") else { return };
     if !visible {
+        keep_position(handle, app);
         let _ = w.hide();
         return;
     }
-    let cursor = app.cursor_position().ok().and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten());
-    if let Some(m) = cursor.or_else(|| app.primary_monitor().ok().flatten()) {
+    let size = if app.settings().dictation.compact { OVERLAY_SMALL } else { OVERLAY };
+    let monitor = |x: f64, y: f64| handle.monitor_from_point(x, y).ok().flatten();
+    let kept: Option<(i32, i32)> = std::fs::read(overlay_file(app)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    // A screen that is gone does not count.
+    let kept = kept.and_then(|(x, y)| Some((x, y, monitor(f64::from(x) + 20.0, f64::from(y) + 20.0)?)));
+    let mouse = || handle.cursor_position().ok().and_then(|p| monitor(p.x, p.y)).or_else(|| handle.primary_monitor().ok().flatten());
+    if let Some((x, y, m)) = kept.or_else(|| mouse().map(|m| (i32::MAX, i32::MAX, m))) {
         let (area, scale) = (m.work_area(), m.scale_factor());
-        let x = area.position.x + (f64::from(area.size.width) - OVERLAY.0 * scale) as i32 / 2;
-        let y = area.position.y + area.size.height as i32 - ((OVERLAY.1 + 24.0) * scale) as i32;
-        let _ = w.set_position(PhysicalPosition::new(x, y));
-        let _ = w.set_size(LogicalSize::new(OVERLAY.0, OVERLAY.1));
+        let gap = if x == i32::MAX { 16.0 } else { 0.0 };
+        let fit = |v: i32, start: i32, length: u32, size: f64| v.min(start + length as i32 - ((size + gap) * scale) as i32).max(start);
+        let at = PhysicalPosition::new(fit(x, area.position.x, area.size.width, size.0), fit(y, area.position.y, area.size.height, size.1));
+        let _ = w.set_size(LogicalSize::new(size.0, size.1));
+        let _ = w.set_position(at);
+        *handle.state::<Placed>().lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
     }
     let _ = w.show();
 }
@@ -145,8 +172,9 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
         .visible(false)
         .build()?;
 
-    let overlay = handle.clone();
-    let commands = dictation::start(app.clone(), move |on| show_overlay(&overlay, on))?;
+    tauri.manage::<Placed>(Mutex::default());
+    let (overlay, shown) = (handle.clone(), app.clone());
+    let commands = dictation::start(app.clone(), move |on| show_overlay(&overlay, &shown, on))?;
     tauri.manage::<Commands>(Mutex::new(commands));
     tauri.manage::<MouseGrabs>(Mutex::default());
 
@@ -158,6 +186,10 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match events.recv().await {
+                Ok(e) if e["type"] == "toggle_dictation" => {
+                    send(&h, Command::Toggle);
+                    continue;
+                }
                 Ok(e) if e["type"] != "settings" => continue,
                 Err(RecvError::Closed) => return,
                 _ => {}
@@ -168,6 +200,10 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
             }
             if new.dictation.mode != current.dictation.mode {
                 send(&h, Command::Switch);
+            }
+            if new.dictation.compact != current.dictation.compact && h.get_webview_window("overlay").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+                keep_position(&h, &a);
+                show_overlay(&h, &a, true);
             }
             current = new;
         }
