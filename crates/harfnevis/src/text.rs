@@ -31,6 +31,47 @@ pub struct Segment {
     pub words: Vec<Word>,
 }
 
+/// "When I say `from`, write `to`": a name in its own spelling, or a longer text.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Replacement {
+    pub from: String,
+    pub to: String,
+}
+
+fn letters(s: &str) -> String {
+    search_key(s).replace(' ', "")
+}
+
+/// Applies the user's replacements to whole words. Punctuation after the words stays.
+pub fn replace(words: &[Word], rules: &[Replacement]) -> Vec<Word> {
+    let rules: Vec<(String, &str)> = rules.iter().map(|r| (letters(&r.from), r.to.as_str())).filter(|(f, _)| !f.is_empty()).collect();
+    if rules.is_empty() {
+        return words.to_vec();
+    }
+    let (mut out, mut i) = (Vec::with_capacity(words.len()), 0);
+    while i < words.len() {
+        let mut said = String::new();
+        let mut best = None;
+        for (n, w) in words[i..].iter().take(10).enumerate() {
+            said.push_str(&letters(&w.text));
+            if let Some((_, to)) = rules.iter().find(|(f, _)| *f == said) {
+                best = Some((n, *to));
+            }
+        }
+        if let Some((n, to)) = best {
+            let last = &words[i + n];
+            let end: String = last.text.chars().rev().take_while(|c| ".,،؟?!؛;:".contains(*c)).collect::<Vec<_>>().into_iter().rev().collect();
+            let text = if to.ends_with(['.', '؟', '?', '!']) { to.to_string() } else { format!("{to}{end}") };
+            out.push(Word { text, end: last.end, ..words[i].clone() });
+            i += n + 1;
+        } else {
+            out.push(words[i].clone());
+            i += 1;
+        }
+    }
+    out
+}
+
 /// The words as written, with the space before the first one (so pieces can be appended to each other).
 pub fn join_words(words: &[Word]) -> String {
     let mut s = String::new();
@@ -217,6 +258,17 @@ mod tests {
         assert_eq!(texts("سلام دنیا خوبی این متن قلط است پایان کار خوب ما"), [same(0.0, "سلام دنیا خوبی"), same(5.0, "این متن قلط است"), (9.0, "پایان کار خوب ما".into(), true)]);
         assert_eq!(texts("چیز دیگر").iter().map(|t| t.1.as_str()).collect::<Vec<_>>().join(" "), "چیز دیگر");
         assert!(texts("").is_empty() && corrected(&[], "x").is_empty());
+    }
+
+    #[test]
+    fn replacements() {
+        let rule = |f: &str, t: &str| Replacement { from: f.into(), to: t.into() };
+        let rules = [rule("داکر", "Docker"), rule("داکر کامپوز", "docker compose"), rule("امضای من", "با احترام\nعلی"), rule(" ", "x")];
+        let run = |s: &str| join_words(&replace(&s.split(' ').map(|x| w(x, 0.0, 1.0)).collect::<Vec<_>>(), &rules));
+        assert_eq!(run("داكر، را نصب کن"), " Docker، را نصب کن");
+        assert_eq!(run("با دا کر کامپوز."), " با docker compose.");
+        assert_eq!(run("امضای من"), " با احترام\nعلی");
+        assert_eq!(run("داکرها"), " داکرها");
     }
 
     #[test]

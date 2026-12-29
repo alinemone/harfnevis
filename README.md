@@ -4,7 +4,9 @@ Private, offline speech to text for 75 languages. Speak into any program, transc
 
 Speech recognition by [tinyasr](https://github.com/dkaraush/tinyasr).
 
-- **Dictate anywhere** (desktop): press `Ctrl+Alt+Space` in any program, speak, press again. The text is typed at the cursor. The shortcut can be any keys or a middle or side mouse button, and more shortcuts can have a language of their own. A thin bar on the screen starts, stops, and sends the text with Enter.
+- **Dictate anywhere** (desktop): press `Ctrl+Alt+Space` in any program, speak, press again. The text is typed at the cursor. The shortcut can be any keys or a middle or side mouse button, and more shortcuts can have a language of their own. A small round button starts it and grows into a thin bar with stop and send (Enter) while you speak; right-click it for the language or to close it. With the button closed, the tray icon turns red while listening.
+- **Voice commands**: "new line", "new paragraph", "question mark", "exclamation mark", and "delete that" after a pause; in Persian «خط بعد»، «پاراگراف بعد»، «علامت سؤال»، «علامت تعجب»، «پاکش کن».
+- **Replacements**: "when I say … write …", for names the model misspells or for whole texts such as a signature.
 - **Live text** while you speak, in the app or a browser.
 - **Files**: mp3, m4a, ogg/opus voice messages, wav, flac, webm, mp4, mkv and more, to text or subtitles (SRT, VTT).
 - **Archive**: search all transcripts, click a word to hear it, correct the text.
@@ -26,7 +28,9 @@ Downloads for every system are on the [releases page](https://github.com/alinemo
 
 The app downloads the model for your language at the first start (about 35 MB). After that it works offline.
 
-The installers are not signed yet, so Windows and macOS warn at the first start. On macOS, allow the microphone and, for dictation, *Accessibility* in the privacy settings. On Linux, dictation needs X11.
+The desktop app looks for a new version at the start and once a day, and installs it when you click. That is its only connection besides model downloads.
+
+The installers are not signed with a paid certificate yet, so Windows and macOS warn at the first start. On macOS, allow the microphone and, for dictation, *Accessibility* in the privacy settings. On Linux, dictation needs X11.
 
 ## Server
 
@@ -77,9 +81,11 @@ Needs [Rust](https://rustup.rs) and a C compiler.
 
 ```bash
 cargo build --release                        # server and command line
-cd desktop && npx @tauri-apps/cli@2 build    # desktop app and installer
+cd desktop && npx @tauri-apps/cli@2 build    # desktop app and installer (see below)
 cargo test --workspace
 ```
+
+Update packages are signed: without the key (`TAURI_SIGNING_PRIVATE_KEY`), add `--config '{"bundle":{"createUpdaterArtifacts":false}}'` to the desktop build.
 
 What comes next is in [PLAN.md](PLAN.md).
 

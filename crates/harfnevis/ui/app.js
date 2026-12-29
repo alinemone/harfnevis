@@ -128,6 +128,7 @@ function listen() {
     if (e.type === 'item' && e.item.status !== 'working') progress.delete(e.item.id)
     if (e.type === 'settings') S.settings = e.settings
     if (e.type === 'notice') toast(e.text)
+    if (e.type === 'update') { S.update = e.version; toast(t('s_update') + ' ' + e.version) }
     if (e.type === 'install') installs.set(e.id, e.done / e.total)
     if (e.type === 'install_failed') { installs.delete(e.id); toast(e.error) }
     if (e.type === 'installed') { installs.delete(e.id); toast(t('installed')); act(refresh)() }
@@ -555,6 +556,25 @@ function settings() {
 
   const vocab = h('textarea', { rows: 4, value: s.vocabulary.join('\n'), dir: 'auto', 'aria-label': t('s_vocab'), onchange: () => save({ vocabulary: vocab.value.split('\n') }) })
 
+  const rules = h('div.models')
+  const setRules = async list => { await save({ replace: list }); paintRules() }
+  const paintRules = () => {
+    const list = S.settings.replace
+    const row = (r, i) => {
+      const from = h('input', { value: r.from, dir: 'auto', placeholder: t('s_say'), 'aria-label': t('s_say') })
+      const to = h('textarea.grow', { value: r.to, dir: 'auto', rows: Math.min(5, r.to.split('\n').length), placeholder: t('s_write'), 'aria-label': t('s_write') })
+      const done = () => {
+        if (!from.value.trim() || !to.value || (from.value === r.from && to.value === r.to)) return
+        const next = { from: from.value.trim(), to: to.value }
+        setRules(i < 0 ? [...list, next] : list.map((x, k) => (k === i ? next : x)))
+      }
+      from.onchange = to.onchange = done
+      return h('div.row.rule', null, from, h('span.dim', null, ui === 'fa' ? '←' : '→'), to, i >= 0 && iconButton('trash', t('remove'), () => setRules(list.filter((_, k) => k !== i))))
+    }
+    rules.replaceChildren(...list.map(row), row({ from: '', to: '' }, -1))
+  }
+  paintRules()
+
   const have = S.models.filter(m => m.installed)
   const missing = allLanguages().filter(l => !S.languages.includes(l))
   const more = languageSelect(missing, '')
@@ -617,14 +637,17 @@ function settings() {
       h('p.dim.small', null, t('s_hotkey_hint')), shortcuts,
       check(s.dictation.hold, t('s_hold'), null, v => dictate({ hold: v })),
       check(s.dictation.paste, t('s_paste'), t('s_paste_hint'), v => dictate({ paste: v })),
+      check(s.dictation.commands, t('s_commands'), t('s_commands_hint'), v => dictate({ commands: v })),
       check(s.dictation.bar, t('s_bar'), t('s_bar_hint'), v => dictate({ bar: v })),
       check(s.dictation.save, t('s_dict_save'), null, v => dictate({ save: v }))),
     card(t('s_lang'), t('s_lang_hint'), h('div', null, lang)),
     card(t('s_vocab'), t('s_vocab_hint'), vocab),
+    card(t('s_rules'), t('s_rules_hint'), rules),
     card(t('s_models'), null, models, missing.length > 0 && h('div.row', null, h('span', null, t('s_add')), more, button), bar),
     card(t('s_watch'), t('s_watch_hint'), watches, watchForm),
     card(t('archive'), null, check(s.keep_audio, t('s_keep'), t('s_keep_hint'), v => save({ keep_audio: v }))),
     card(t('s_api'), t('s_api_hint'), h('div.row', null, h('code', null, location.origin + '/v1'), iconButton('copy', t('copy'), () => copy(location.origin + '/v1')))),
+    S.update && h('section.card', null, h('div.row', null, h('b.grow', null, t('s_update'), ' ', h('bdi', null, S.update)), h('button.primary', { onclick: act(async () => { toast(t('updating')); await api('/api/desktop/update', 'POST') }) }, icon('down'), t('install')))),
     h('p.dim.small', null, `${t('name')} · ${t('version')} `, h('bdi', null, S.version))))
 }
 

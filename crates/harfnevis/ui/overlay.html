@@ -7,11 +7,10 @@
   <link rel="stylesheet" href="overlay.css">
   <script type="module" src="overlay.js"></script>
 </head>
-<body data-tauri-drag-region>
+<body class="idle">
   <button id="mic"><svg viewBox="0 0 24 24"><g class="start"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></g><path class="pause" d="M9 6v12M15 6v12"/></svg></button>
   <div id="text"><span></span></div>
+  <div id="menu"></div>
   <button id="send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
-  <button id="fold"><svg viewBox="0 0 24 24"><path class="less" d="M6 12h12"/><path class="more" d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"/></svg></button>
-  <i id="dot"></i>
 </body>
 </html>

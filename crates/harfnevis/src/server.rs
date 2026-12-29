@@ -101,7 +101,7 @@ pub fn router(app: Arc<App>, config: Config) -> Router {
         .route("/api/state", get(state))
         .route("/api/settings", put(set_settings))
         .route("/api/events", get(events))
-        .route("/api/dictation/{command}", post(dictation_command))
+        .route("/api/desktop/{command}", post(desktop_command))
         .route("/api/items", get(items).post(upload))
         .route("/api/items/{id}", get(one_item).patch(rename).delete(delete_item))
         .route("/api/items/{id}/segments/{n}", patch(edit_segment))
@@ -243,6 +243,7 @@ async fn state(State(s): S) -> Json<Value> {
         "ready": s.app.engine.ready(),
         "languages": s.app.engine.languages(),
         "models": models,
+        "update": *s.app.update.lock().unwrap_or_else(|e| e.into_inner()),
         "settings": s.app.settings(),
         "extensions": EXTENSIONS.iter().map(|(e, _)| e).collect::<Vec<_>>(),
     }))
@@ -262,9 +263,10 @@ async fn events(State(s): S) -> Sse<impl Stream<Item = Result<Event, Infallible>
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
-/// "toggle" starts or stops dictation in the desktop app, "send" also presses Enter; the app listens for this event.
-async fn dictation_command(State(s): S, Path(command): Path<String>) -> Json<Value> {
-    s.app.send(json!({"type": "dictation_command", "command": command}));
+/// For the desktop app, which listens for this event: "toggle" starts or stops dictation, "send" also presses Enter,
+/// "menu" and "idle" change the bar, "open" shows the main window, "update" installs a new version.
+async fn desktop_command(State(s): S, Path(command): Path<String>) -> Json<Value> {
+    s.app.send(json!({"type": "desktop", "command": command}));
     Json(json!({}))
 }
 

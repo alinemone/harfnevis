@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 use crate::audio::{AudioReader, WavWriter, known_extension, result_path};
 use crate::engine::{Engine, Live, Recognition, lock};
 use crate::store::{Item, NewItem, Store};
-use crate::text::{Word, export, join_words, segments};
+use crate::text::{Replacement, Segment, Word, replace, export, join_words, segments};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -23,6 +23,7 @@ pub struct Settings {
     pub language: String,
     /// Names and terms the recognizer should prefer.
     pub vocabulary: Vec<String>,
+    pub replace: Vec<Replacement>,
     /// Keep the recordings, to listen again. Without it only the text stays.
     pub keep_audio: bool,
     pub watch: Vec<Watch>,
@@ -52,10 +53,10 @@ pub struct Dictation {
     pub paste: bool,
     /// Keep dictated texts in the archive.
     pub save: bool,
-    /// Keep the small bar on the screen, also while not listening.
+    /// Spoken punctuation, new lines and "delete that".
+    pub commands: bool,
+    /// Show the small bar.
     pub bar: bool,
-    /// The bar is folded to a dot.
-    pub minimized: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -66,18 +67,20 @@ pub struct Shortcut {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { language: "auto".into(), vocabulary: vec![], keep_audio: true, watch: vec![], dictation: Default::default() }
+        Settings { language: "auto".into(), vocabulary: vec![], replace: vec![], keep_audio: true, watch: vec![], dictation: Default::default() }
     }
 }
 
 impl Default for Dictation {
     fn default() -> Dictation {
-        Dictation { hotkey: "Ctrl+Alt+Space".into(), mode: String::new(), shortcuts: vec![], hold: false, paste: false, save: true, bar: true, minimized: false }
+        Dictation { hotkey: "Ctrl+Alt+Space".into(), mode: String::new(), shortcuts: vec![], hold: false, paste: false, save: true, bar: true, commands: true }
     }
 }
 
 pub struct App {
     pub data: PathBuf,
+    /// A newer version that can be installed (desktop app).
+    pub update: Mutex<Option<String>>,
     pub engine: Engine,
     pub store: Store,
     settings: RwLock<Settings>,
@@ -110,6 +113,7 @@ impl App {
             engine: Engine::new(data.join("models"), threads)?,
             store: Store::open(&data.join("archive.db"))?,
             settings: RwLock::new(settings),
+            update: Mutex::default(),
             events: broadcast::channel(256).0,
             wake: Default::default(),
             cancelled: AtomicI64::new(0),
@@ -128,6 +132,7 @@ impl App {
         if let Some(k) = keys.windows(2).find(|k| k[0] == k[1]) {
             bail!("the shortcut {} is used twice", k[0]);
         }
+        s.replace.retain(|r| !r.from.trim().is_empty() && !r.to.is_empty());
         for w in &s.watch {
             if !w.dir.is_dir() {
                 bail!("the folder does not exist: {}", w.dir.display());
@@ -273,7 +278,7 @@ impl App {
             }
             self.cancelled.load(Ordering::Relaxed) != item.id
         })?;
-        let segs = segments(&t.words);
+        let segs = segments(&replace(&t.words, &self.settings().replace));
         for f in item.export.split(',').filter(|f| !f.is_empty()) {
             let out = result_path(path, f);
             std::fs::write(&out, export(&segs, f).unwrap_or_default()).with_context(|| format!("cannot write {}", out.display()))?;
@@ -339,7 +344,9 @@ impl App {
                 failed = Some(e);
             }
         });
+        let rules = self.settings().replace;
         self.engine.live(audio, opt, |e| {
+            let e = e.map(|w| replace(w, &rules));
             match &e {
                 Live::Ready { lang: l } => lang.clone_from(l),
                 Live::Commit { words: w } => words.extend_from_slice(w),
@@ -363,6 +370,19 @@ impl App {
         self.store.finish(id, &lang, samples as f32 / crate::RATE as f32, &segs)?;
         self.announce(id)?;
         Ok(Some(id))
+    }
+
+    /// Keeps a finished text, without a recording.
+    pub fn keep_text(&self, kind: &str, lang: &str, duration: f32, text: &str) -> Result<()> {
+        let title: String = text.split_whitespace().take(8).collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            return Ok(());
+        }
+        let id = self.store.add(&NewItem { kind, title: &title, lang, media: None, owned: true, export: "" }, "working")?;
+        let seg = Segment { start: 0.0, end: duration, text: text.trim().into(), para: true, words: vec![] };
+        self.store.finish(id, lang, duration, &[seg])?;
+        self.announce(id)?;
+        Ok(())
     }
 
     /// Downloads a model in the background and reports on `events`.

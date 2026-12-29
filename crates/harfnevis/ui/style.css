@@ -150,6 +150,8 @@ mark { background: var(--soft); color: inherit; border-radius: 4px; padding: 0 2
 .set { display: grid; gap: 16px }
 .set .card { display: grid; gap: 12px }
 .set label.check { display: flex; gap: 12px; align-items: start; cursor: pointer }
+.rule input { width: 180px }
+.rule textarea { min-width: 200px }
 .set .hotkey { width: 250px; unicode-bidi: plaintext; cursor: pointer }
 .models { display: grid; gap: 4px }
 .models .row { padding: 6px 0; border-bottom: 1px solid var(--line) }

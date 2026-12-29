@@ -2,8 +2,16 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Harfnevis",
   "identifier": "io.github.alinemone.harfnevis",
-  "build": { "frontendDist": "http://127.0.0.1:8178" },
-  "app": { "windows": [], "macOSPrivateApi": true, "security": { "csp": null } },
+  "build": {
+    "frontendDist": "http://127.0.0.1:8178"
+  },
+  "app": {
+    "windows": [],
+    "macOSPrivateApi": true,
+    "security": {
+      "csp": null
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",
@@ -11,8 +19,37 @@
     "shortDescription": "Private, offline speech to text",
     "license": "GPL-3.0-or-later",
     "licenseFile": "../LICENSE",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "macOS": { "infoPlist": "Info.plist", "minimumSystemVersion": "11.0" },
-    "windows": { "nsis": { "languages": ["English", "Farsi"], "displayLanguageSelector": false } }
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "infoPlist": "Info.plist",
+      "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "nsis": {
+        "languages": [
+          "English",
+          "Farsi"
+        ],
+        "displayLanguageSelector": false
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFGRUI3NzI2NTk1QTE2OEEKUldTS0ZscFpKbmZycjNzbUZyam5ldDVzUUNKZ2E5ckpzdzYwQ0VlWVd4bXJHYlZlZzIxdFQwUzYK",
+      "endpoints": [
+        "https://github.com/alinemone/harfnevis/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

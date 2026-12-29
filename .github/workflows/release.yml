@@ -74,9 +74,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           (cd desktop && npx --yes @tauri-apps/cli@2 build ${{ matrix.args }})
-          find target -path '*/release/bundle/*' -type f -name 'Harfnevis*' \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -print0 |
+          find target -path '*/release/bundle/*' -type f -name 'Harfnevis*' \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.app.tar.gz' -o -name '*.sig' \) -print0 |
             xargs -0 -I{} gh release upload "$GITHUB_REF_NAME" {} --clobber
 
   docker:
@@ -107,6 +109,14 @@ jobs:
     needs: [server, desktop]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+      - name: Tell installed apps about the new version
+        run: |
+          gh release download "$GITHUB_REF_NAME" -p '*.sig' -D sigs
+          python3 scripts/latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" sigs > latest.json
+          gh release upload "$GITHUB_REF_NAME" latest.json --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: gh release edit "$GITHUB_REF_NAME" --draft=false --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

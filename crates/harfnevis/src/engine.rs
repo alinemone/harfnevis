@@ -35,6 +35,12 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Once before any download.
+pub fn init_tls() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 fn base(lang: &str) -> String {
     lang.trim().split(['-', '_']).next().unwrap_or("").to_ascii_lowercase()
 }
@@ -115,8 +121,7 @@ impl Engine {
 
     fn download(&self, r: &Remote, mut progress: impl FnMut(u64)) -> Result<()> {
         // Fails only when a provider is already set, which is as good. (ring rather than aws-lc: it builds everywhere.)
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        init_tls();
         let from = std::env::var("HARFNEVIS_MODEL_URL")
             .unwrap_or_else(|_| format!("https://huggingface.co/TelegramMessenger/TinyASR/resolve/{REVISION}/models"));
         let url = format!("{}/{}", from.trim_end_matches('/'), r.file);
@@ -471,4 +476,15 @@ pub enum Live {
     Commit { words: Vec<Word> },
     Replace { words: Vec<Word> },
     Partial { words: Vec<Word> },
+}
+
+impl Live {
+    pub fn map(self, f: impl Fn(&[Word]) -> Vec<Word>) -> Live {
+        match self {
+            Live::Commit { words } => Live::Commit { words: f(&words) },
+            Live::Replace { words } => Live::Replace { words: f(&words) },
+            Live::Partial { words } => Live::Partial { words: f(&words) },
+            ready @ Live::Ready { .. } => ready,
+        }
+    }
 }

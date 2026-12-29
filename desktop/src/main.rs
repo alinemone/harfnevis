@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod commands;
 mod dictation;
 mod mic;
 mod mouse;
@@ -19,16 +20,20 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::webview::DownloadEvent;
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_updater::UpdaterExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutEvent, ShortcutState};
 
 use dictation::Command;
 
 /// Fixed, so that other programs can be set up to use it.
 const PORT: u16 = 8178;
-/// The small bar: two buttons, and a line of text while listening.
-const BAR: (f64, f64) = (124.0, 40.0);
-const BAR_MINIMIZED: (f64, f64) = (56.0, 28.0);
-const BAR_LISTENING: (f64, f64) = (400.0, 40.0);
+/// The bar is a round button at rest and grows only while there is more to show.
+const REST: (f64, f64) = (40.0, 40.0);
+const AFTER: (f64, f64) = (92.0, 40.0);
+const WIDE: (f64, f64) = (400.0, 40.0);
+/// Shown in the tray menu when there is a new version.
+type UpdateItem = MenuItem<tauri::Wry>;
+type BarItem = CheckMenuItem<tauri::Wry>;
 
 /// Whether the bar shows a dictation.
 static LISTENING: AtomicBool = AtomicBool::new(false);
@@ -109,20 +114,13 @@ fn keep_position(handle: &AppHandle, app: &App) {
 
 /// Shows the bar where the user left it, or in the lower right corner of the screen the mouse is on. It never takes the focus from
 /// the program being typed into.
-fn show_overlay(handle: &AppHandle, app: &App, listening: bool) {
+fn show_overlay(handle: &AppHandle, app: &App, size: (f64, f64)) {
     let Some(w) = handle.get_webview_window("overlay") else { return };
     keep_position(handle, app);
-    LISTENING.store(listening, Ordering::Relaxed);
-    let d = app.settings().dictation;
-    if !listening && !d.bar {
+    if !app.settings().dictation.bar {
         let _ = w.hide();
         return;
     }
-    let size = match (d.minimized, listening) {
-        (true, _) => BAR_MINIMIZED,
-        (false, true) => BAR_LISTENING,
-        (false, false) => BAR,
-    };
     let monitor = |x: f64, y: f64| handle.monitor_from_point(x, y).ok().flatten();
     let kept: Option<(i32, i32)> = std::fs::read(overlay_file(app)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     // A screen that is gone does not count.
@@ -138,6 +136,59 @@ fn show_overlay(handle: &AppHandle, app: &App, listening: bool) {
         *handle.state::<Placed>().lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
     }
     let _ = w.show();
+}
+
+/// The tray icon turns red while listening: with the bar closed it is all there is to see.
+fn show_listening(handle: &AppHandle, app: &App, on: bool) {
+    LISTENING.store(on, Ordering::Relaxed);
+    show_overlay(handle, app, if on { WIDE } else { AFTER });
+    let (Some(tray), Some(icon)) = (handle.tray_by_id("main"), handle.default_window_icon()) else { return };
+    let mut pixels = icon.rgba().to_vec();
+    if on {
+        for p in pixels.as_chunks_mut::<4>().0 {
+            (p[0], p[2]) = (p[0].max(p[1]).max(200), p[2] / 2);
+            p[1] /= 2;
+        }
+    }
+    let _ = tray.set_icon(Some(tauri::image::Image::new_owned(pixels, icon.width(), icon.height())));
+}
+
+/// Looks for a new version at the start and once a day. It is installed only when the user says so.
+async fn watch_updates(handle: AppHandle, app: Arc<App>) {
+    loop {
+        let found = match handle.updater() {
+            Ok(u) => u.check().await.ok().flatten(),
+            Err(_) => None,
+        };
+        if let Some(u) = found {
+            *app.update.lock().unwrap_or_else(|e| e.into_inner()) = Some(u.version.clone());
+            app.send(json!({"type": "update", "version": u.version}));
+            let item = handle.state::<UpdateItem>();
+            let _ = item.set_text(format!("{} {}", local("نصب نسخهٔ", "Install version"), u.version));
+            let _ = item.set_enabled(true);
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(24 * 3600)).await;
+    }
+}
+
+fn update(handle: &AppHandle, app: &Arc<App>) {
+    let (handle, app) = (handle.clone(), app.clone());
+    tauri::async_runtime::spawn(async move {
+        let result = async {
+            if let Some(u) = handle.updater()?.check().await? {
+                u.download_and_install(|_, _| {}, || {}).await?;
+                handle.restart();
+            }
+            Ok::<_, tauri_plugin_updater::Error>(())
+        };
+        if let Err(e) = result.await {
+            app.send(json!({"type": "notice", "text": e.to_string()}));
+        }
+    });
+}
+
+fn local(fa: &'static str, en: &'static str) -> &'static str {
+    if sys_locale::get_locale().is_some_and(|l| l.starts_with("fa")) { fa } else { en }
 }
 
 /// Makes the shortcuts from the settings the only ones. A taken or unknown one is reported in the window.
@@ -195,7 +246,7 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
     }
     let bar = WebviewWindowBuilder::new(tauri, "overlay", page(&handle, "overlay.html")?)
         .title("Harfnevis")
-        .inner_size(BAR.0, BAR.1)
+        .inner_size(REST.0, REST.1)
         .decorations(false)
         .transparent(true)
         .resizable(false)
@@ -214,12 +265,13 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
     bar.build()?;
 
     tauri.manage::<Placed>(Mutex::default());
+    tray(tauri, &app)?;
     let (overlay, shown) = (handle.clone(), app.clone());
-    let commands = dictation::start(app.clone(), move |on| show_overlay(&overlay, &shown, on))?;
+    let commands = dictation::start(app.clone(), move |on| show_listening(&overlay, &shown, on))?;
     tauri.manage::<Commands>(Mutex::new(commands));
     tauri.manage::<MouseGrabs>(Mutex::default());
 
-    show_overlay(&handle, &app, false);
+    show_overlay(&handle, &app, REST);
     let mut current = app.settings();
     set_shortcuts(&handle, &app, &current.dictation);
     let (h, a) = (handle.clone(), app.clone());
@@ -228,8 +280,17 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match events.recv().await {
-                Ok(e) if e["type"] == "dictation_command" => {
-                    send(&h, if e["command"] == "send" { Command::Send } else { Command::Toggle });
+                Ok(e) if e["type"] == "desktop" => {
+                    let busy = LISTENING.load(Ordering::Relaxed);
+                    match e["command"].as_str().unwrap_or("") {
+                        "toggle" => send(&h, Command::Toggle),
+                        "send" => send(&h, Command::Send),
+                        "menu" if !busy => show_overlay(&h, &a, WIDE),
+                        "idle" if !busy => show_overlay(&h, &a, REST),
+                        "open" => show_main(&h),
+                        "update" if !busy => update(&h, &a),
+                        _ => {}
+                    }
                     continue;
                 }
                 Ok(e) if e["type"] != "settings" => continue,
@@ -243,26 +304,31 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
             if new.dictation.mode != current.dictation.mode {
                 send(&h, Command::Switch);
             }
-            if new.dictation.bar != current.dictation.bar || new.dictation.minimized != current.dictation.minimized {
-                show_overlay(&h, &a, LISTENING.load(Ordering::Relaxed));
+            if new.dictation.bar != current.dictation.bar {
+                show_overlay(&h, &a, if LISTENING.load(Ordering::Relaxed) { WIDE } else { REST });
+                let _ = h.state::<BarItem>().set_checked(new.dictation.bar);
             }
             current = new;
         }
     });
-    tray(tauri)?;
+    tauri::async_runtime::spawn(watch_updates(handle.clone(), app.clone()));
     Ok(())
 }
 
-fn tray(tauri: &tauri::App) -> Result<(), Box<dyn Error>> {
-    let fa = sys_locale::get_locale().is_some_and(|l| l.starts_with("fa"));
-    let t = |f: &'static str, e: &'static str| if fa { f } else { e };
+fn tray(tauri: &tauri::App, state: &Arc<App>) -> Result<(), Box<dyn Error>> {
+    let t = local;
     let open = MenuItem::with_id(tauri, "open", t("باز کردن حرف‌نویس", "Open Harfnevis"), true, None::<&str>)?;
     let dictate = MenuItem::with_id(tauri, "dictate", t("شروع یا پایان تایپ صوتی", "Start or stop dictation"), true, None::<&str>)?;
     let login = CheckMenuItem::with_id(tauri, "login", t("اجرا با روشن شدن سیستم", "Start with the system"), true, tauri.autolaunch().is_enabled().unwrap_or(false), None::<&str>)?;
+    let bar = CheckMenuItem::with_id(tauri, "bar", t("دکمهٔ شناور", "Floating button"), true, state.settings().dictation.bar, None::<&str>)?;
+    let new_version = MenuItem::with_id(tauri, "update", t("نسخهٔ تازه‌ای نیست", "Up to date"), false, None::<&str>)?;
+    tauri.manage::<BarItem>(bar.clone());
+    tauri.manage::<UpdateItem>(new_version.clone());
+    let state = state.clone();
     let quit = MenuItem::with_id(tauri, "quit", t("خروج", "Quit"), true, None::<&str>)?;
-    let mut builder = TrayIconBuilder::new()
+    let mut builder = TrayIconBuilder::with_id("main")
         .tooltip(t("حرف‌نویس", "Harfnevis"))
-        .menu(&Menu::with_items(tauri, &[&open, &dictate, &login, &quit])?)
+        .menu(&Menu::with_items(tauri, &[&open, &dictate, &bar, &login, &new_version, &quit])?)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, e| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
@@ -280,6 +346,14 @@ fn tray(tauri: &tauri::App) -> Result<(), Box<dyn Error>> {
                 }
                 let _ = login.set_checked(auto.is_enabled().unwrap_or(false));
             }
+            "bar" => {
+                let mut s = state.settings();
+                s.dictation.bar = !s.dictation.bar;
+                if let Err(e) = state.set_settings(s) {
+                    eprintln!("settings: {e:#}");
+                }
+            }
+            "update" if !LISTENING.load(Ordering::Relaxed) => update(app, &state),
             "quit" => app.exit(0),
             _ => {}
         });
@@ -302,9 +376,11 @@ fn be_modest() {
 
 fn main() {
     be_modest();
+    harfnevis::engine::init_tls();
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(setup)
         .on_window_event(|w, e| {

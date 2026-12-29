@@ -62,7 +62,36 @@ impl Typist {
         for k in [Key::Control, Key::Alt, Key::Shift, Key::Meta].into_iter().filter(|k| held(*k)) {
             let _ = self.enigo.key(k, Direction::Release);
         }
-        if self.paste { self.paste(text) } else { self.enigo.text(text).map_err(|e| anyhow!("cannot type: {e}")) }
+        if self.paste { self.paste(text) } else { self.lines(text) }
+    }
+
+    /// Enter alone would send a message in a chat: Shift+Enter is a new line there and in editors.
+    fn lines(&mut self, text: &str) -> Result<()> {
+        for (i, line) in text.split('\n').enumerate() {
+            if i > 0 {
+                self.enigo.key(Key::Shift, Direction::Press)?;
+                let pressed = self.enigo.key(Key::Return, Direction::Click);
+                self.enigo.key(Key::Shift, Direction::Release)?;
+                pressed?;
+            }
+            if !line.is_empty() {
+                self.enigo.text(line).map_err(|e| anyhow!("cannot type: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes back what was typed last.
+    pub fn delete(&mut self, text: &str) -> Result<()> {
+        #[cfg(debug_assertions)]
+        if let Some(path) = std::env::var_os("HARFNEVIS_TYPE_FILE") {
+            let typed = std::fs::read_to_string(&path)?;
+            return Ok(std::fs::write(path, typed.strip_suffix(text).unwrap_or(&typed))?);
+        }
+        for _ in text.chars() {
+            self.enigo.key(Key::Backspace, Direction::Click)?;
+        }
+        Ok(())
     }
 
     /// Sends what was written, in a chat.

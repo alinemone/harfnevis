@@ -5,13 +5,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use anyhow::Result;
-use harfnevis::app::{App, Dictation, Keep};
+use harfnevis::app::{App, Dictation};
 use harfnevis::audio::level;
 use harfnevis::engine::Live;
 use harfnevis::text::join_words;
 use serde_json::json;
 
-use crate::mic;
+use crate::{commands, mic};
 use crate::typing::Typist;
 
 /// Pieces of 100 ms without a new word after which a forgotten dictation ends by itself.
@@ -126,29 +126,60 @@ fn dictate(app: &App, chunks: Receiver<Vec<f32>>, settings: &Dictation, mode: &s
         quiet.fetch_add(1, Ordering::Relaxed) < FORGOTTEN
     });
     let (mut all, mut written, mut problem) = (String::new(), 0, None);
-    let keep = settings.save.then_some(Keep { kind: "dictation", audio: false });
-    app.live(audio, &app.recognition(mode), keep, |e| match e {
+    // Where each sentence starts, to take the last one back.
+    let mut starts: Vec<usize> = Vec::new();
+    let (mut lang, mut seconds) = (String::new(), 0.0);
+    app.live(audio, &app.recognition(mode), None, |e| match e {
         Live::Partial { words } => {
             quiet.store(0, Ordering::Relaxed);
             app.send(json!({"type": "dictation", "state": "text", "text": format!("{all}{}", join_words(words)).trim_start()}));
         }
         Live::Commit { words } => {
-            all.push_str(&join_words(words));
+            seconds = words.last().map_or(seconds, |w| w.end);
+            if settings.commands && commands::is_delete(words) {
+                let from = starts.pop().unwrap_or(0);
+                if written > from && problem.is_none() {
+                    problem = typist.delete(&all[from..written]).err();
+                }
+                all.truncate(from);
+                written = written.min(from);
+                return;
+            }
+            let piece = if settings.commands { commands::write(words) } else { join_words(words) };
+            // "Question mark" after a pause: the sentence before was already ended with a dot.
+            if piece.starts_with(commands::is_sign) {
+                let end = all.trim_end_matches(commands::is_sign).len();
+                if written > end && problem.is_none() {
+                    problem = typist.delete(&all[end..written]).err();
+                }
+                all.truncate(end);
+                written = written.min(end);
+            }
+            starts.push(all.len());
+            all.push_str(&piece);
             if written == 0 {
-                all = all.trim_start().to_string();
+                all = all.trim_start_matches(' ').to_string();
+            }
+            if all.ends_with('\n') || all.contains("\n ") {
+                all = all.replace("\n ", "\n");
             }
             if !at_end && problem.is_none() {
                 problem = typist.write(&all[written..]).err();
                 written = all.len();
             }
         }
-        Live::Ready { .. } | Live::Replace { .. } => {}
+        Live::Ready { lang: l } => lang.clone_from(l),
+        Live::Replace { .. } => {}
     })?;
+    // Kept first: what could not be typed is still in the archive then.
+    if settings.save {
+        app.keep_text("dictation", &lang, seconds, &all)?;
+    }
     if let Some(e) = problem {
         return Err(e);
     }
     // A space, so that the next dictation can follow directly.
-    if !all.is_empty() {
+    if !all.is_empty() && !all.ends_with('\n') {
         all.push(' ');
     }
     typist.write(&all[written..])
@@ -161,7 +192,7 @@ mod tests {
     use super::*;
 
     /// The whole way from the shortcut to the typed text. Needs HARFNEVIS_TEST_DATA (a data folder with models) and
-    /// HARFNEVIS_TEST_SAY (a folder with fa.wav); skipped without them.
+    /// HARFNEVIS_TEST_SAY (a folder with fa.wav, and commands.wav if wanted); skipped without them.
     #[test]
     fn shortcut_to_text() {
         let (Some(data), Some(say)) = (std::env::var_os("HARFNEVIS_TEST_DATA"), std::env::var_os("HARFNEVIS_TEST_SAY")) else { return };
@@ -202,6 +233,20 @@ mod tests {
             let typed = std::fs::read_to_string(&out).unwrap_or_default();
             println!("{file} {mode} hold={hold}: {typed}");
             assert!(typed.starts_with("این سند") && typed.ends_with(if send { " \n" } else { " " }), "{typed:?}");
+        }
+        // Spoken commands, when there is a recording of them.
+        if say.join("commands.wav").exists() {
+            let _ = std::fs::remove_file(&out);
+            // SAFETY: as above.
+            unsafe { std::env::set_var("HARFNEVIS_MIC_FILE", say.join("commands.wav")) };
+            commands.send(Command::Press(Some("en".into()))).unwrap();
+            wait("listening");
+            std::thread::sleep(Duration::from_secs(24));
+            commands.send(Command::Press(None)).unwrap();
+            wait("off");
+            let typed = std::fs::read_to_string(&out).unwrap_or_default();
+            println!("commands: {typed:?}");
+            assert!(typed.contains("sentence.\n") && typed.trim_end().ends_with("raining?") && !typed.contains("wrong"), "{typed:?}");
         }
         // Another mode chosen while speaking: it goes on in that one.
         commands.send(Command::Press(Some("fa".into()))).unwrap();
