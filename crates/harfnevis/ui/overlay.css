@@ -21,4 +21,16 @@ svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width:
 .on #text, .finishing #text { margin: 0 6px; contain: paint; -webkit-mask-image: linear-gradient(to left, transparent, #000 36px); mask-image: linear-gradient(to left, transparent, #000 36px) }
 .on #text[dir=ltr], .finishing #text[dir=ltr] { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px); mask-image: linear-gradient(to right, transparent, #000 36px) }
 #text.short.short.short { justify-content: flex-start; -webkit-mask-image: none; mask-image: none }
+#fold { width: 20px; background: none; opacity: .7 }
+#fold:hover { opacity: 1 }
+.more, #dot { display: none }
+/* Folded: a dot to drag, red while listening, and the way back. */
+.folded { gap: 6px; padding: 0 6px 0 9px; border-radius: 9px }
+.folded :is(#mic, #text, #send, .less) { display: none !important }
+.folded .more { display: inline }
+.folded #fold { height: 20px }
+.folded #fold svg { width: 13px; height: 13px }
+.folded #dot { display: block; flex: none; width: 10px; height: 10px; border-radius: 50%; background: #8fa5aa; pointer-events: none }
+.folded.on #dot { background: #ef5b77; box-shadow: 0 0 0 calc(var(--level, 0) * 5px) #ef5b7766 }
+.folded.finishing #dot { background: #4cc3bf }
 .hint { color: #b4c5c8 }

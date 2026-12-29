@@ -54,6 +54,8 @@ pub struct Dictation {
     pub save: bool,
     /// Keep the small bar on the screen, also while not listening.
     pub bar: bool,
+    /// The bar is folded to a dot.
+    pub minimized: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -70,7 +72,7 @@ impl Default for Settings {
 
 impl Default for Dictation {
     fn default() -> Dictation {
-        Dictation { hotkey: "Ctrl+Alt+Space".into(), mode: String::new(), shortcuts: vec![], hold: false, paste: false, save: true, bar: true }
+        Dictation { hotkey: "Ctrl+Alt+Space".into(), mode: String::new(), shortcuts: vec![], hold: false, paste: false, save: true, bar: true, minimized: false }
     }
 }
 

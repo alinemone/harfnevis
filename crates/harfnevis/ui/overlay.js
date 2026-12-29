@@ -10,11 +10,23 @@ function say(s, hint) {
   line.classList.add('short')
   line.classList.toggle('short', words.offsetWidth <= line.clientWidth)
 }
+const state = async () => (await (await fetch('/api/state')).json()).settings
 async function language() {
-  const { settings } = await (await fetch('/api/state')).json()
+  const settings = await state()
+  fold(settings.dictation.minimized)
   setUi(chosenUi() || (settings.language === 'fa' ? 'fa' : 'en'))
   label('start')
   $('send').title = t('send')
+}
+function fold(on) {
+  body.classList.toggle('folded', on)
+  $('fold').title = t(on ? 'unfold' : 'fold')
+  $('fold').onclick = async () => {
+    fold(!on)
+    const settings = await state()
+    settings.dictation.minimized = !on
+    await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) })
+  }
 }
 const label = key => { $('mic').title = t(key) }
 const command = name => () => fetch('/api/dictation/' + name, { method: 'POST' })
@@ -28,7 +40,8 @@ new EventSource('/api/events').onmessage = ({ data }) => {
   if (e.state === 'level') body.style.setProperty('--level', e.level.toFixed(2))
   else if (e.state === 'text') { if (e.text) say(e.text) }
   else {
-    body.className = { listening: 'on', finishing: 'finishing' }[e.state] || ''
+    body.classList.toggle('on', e.state === 'listening')
+    body.classList.toggle('finishing', e.state === 'finishing')
     label(e.state === 'listening' ? 'stop' : 'start')
     if (e.state === 'listening') say(t('listening'), true)
   }

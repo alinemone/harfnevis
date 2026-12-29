@@ -7,6 +7,7 @@ mod typing;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
@@ -25,8 +26,12 @@ use dictation::Command;
 /// Fixed, so that other programs can be set up to use it.
 const PORT: u16 = 8178;
 /// The small bar: two buttons, and a line of text while listening.
-const BAR: (f64, f64) = (96.0, 40.0);
+const BAR: (f64, f64) = (124.0, 40.0);
+const BAR_MINIMIZED: (f64, f64) = (56.0, 28.0);
 const BAR_LISTENING: (f64, f64) = (400.0, 40.0);
+
+/// Whether the bar shows a dictation.
+static LISTENING: AtomicBool = AtomicBool::new(false);
 
 type Commands = Mutex<Sender<Command>>;
 /// The mouse buttons in use as shortcuts.
@@ -107,11 +112,17 @@ fn keep_position(handle: &AppHandle, app: &App) {
 fn show_overlay(handle: &AppHandle, app: &App, listening: bool) {
     let Some(w) = handle.get_webview_window("overlay") else { return };
     keep_position(handle, app);
-    if !listening && !app.settings().dictation.bar {
+    LISTENING.store(listening, Ordering::Relaxed);
+    let d = app.settings().dictation;
+    if !listening && !d.bar {
         let _ = w.hide();
         return;
     }
-    let size = if listening { BAR_LISTENING } else { BAR };
+    let size = match (d.minimized, listening) {
+        (true, _) => BAR_MINIMIZED,
+        (false, true) => BAR_LISTENING,
+        (false, false) => BAR,
+    };
     let monitor = |x: f64, y: f64| handle.monitor_from_point(x, y).ok().flatten();
     let kept: Option<(i32, i32)> = std::fs::read(overlay_file(app)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     // A screen that is gone does not count.
@@ -232,8 +243,8 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
             if new.dictation.mode != current.dictation.mode {
                 send(&h, Command::Switch);
             }
-            if new.dictation.bar != current.dictation.bar {
-                show_overlay(&h, &a, false);
+            if new.dictation.bar != current.dictation.bar || new.dictation.minimized != current.dictation.minimized {
+                show_overlay(&h, &a, LISTENING.load(Ordering::Relaxed));
             }
             current = new;
         }
