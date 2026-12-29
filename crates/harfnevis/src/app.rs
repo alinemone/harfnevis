@@ -14,7 +14,7 @@ use tokio::sync::broadcast;
 use crate::audio::{AudioReader, WavWriter, known_extension, result_path};
 use crate::engine::{Engine, Live, Recognition, lock};
 use crate::store::{Item, NewItem, Store};
-use crate::text::{Segment, Word, export, join_words, segments};
+use crate::text::{Word, export, join_words, segments};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -42,7 +42,7 @@ pub struct Watch {
 pub struct Dictation {
     /// Keys ("Ctrl+Alt+Space") or a mouse button ("MouseBack").
     pub hotkey: String,
-    /// What `hotkey` writes: a language code, "auto", "sql", or "" for the language from the settings.
+    /// What `hotkey` writes: a language code, "auto", or "" for the language from the settings.
     pub mode: String,
     /// More shortcuts, each with a mode of its own.
     pub shortcuts: Vec<Shortcut>,
@@ -52,8 +52,8 @@ pub struct Dictation {
     pub paste: bool,
     /// Keep dictated texts in the archive.
     pub save: bool,
-    /// Show only a small button while listening, without the text.
-    pub compact: bool,
+    /// Keep the small bar on the screen, also while not listening.
+    pub bar: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -70,7 +70,7 @@ impl Default for Settings {
 
 impl Default for Dictation {
     fn default() -> Dictation {
-        Dictation { hotkey: "Ctrl+Alt+Space".into(), mode: String::new(), shortcuts: vec![], hold: false, paste: false, save: true, compact: false }
+        Dictation { hotkey: "Ctrl+Alt+Space".into(), mode: String::new(), shortcuts: vec![], hold: false, paste: false, save: true, bar: true }
     }
 }
 
@@ -93,11 +93,17 @@ pub fn default_data_dir() -> PathBuf {
 impl App {
     pub fn open(data: PathBuf, threads: Option<usize>) -> Result<Arc<App>> {
         std::fs::create_dir_all(data.join("media")).with_context(|| format!("cannot create {}", data.display()))?;
-        let settings = match std::fs::read(data.join("settings.json")) {
+        let mut settings: Settings = match std::fs::read(data.join("settings.json")) {
             Ok(b) => serde_json::from_slice(&b).context("settings.json is damaged")?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
             Err(e) => return Err(e).context("cannot read settings.json"),
         };
+        // Versions before 0.2 had a mode for SQL.
+        let d = &mut settings.dictation;
+        d.shortcuts.retain(|s| s.mode != "sql");
+        if d.mode == "sql" {
+            d.mode.clear();
+        }
         Ok(Arc::new(App {
             engine: Engine::new(data.join("models"), threads)?,
             store: Store::open(&data.join("archive.db"))?,
@@ -242,7 +248,7 @@ impl App {
                     let _ = self.announce(item.id);
                     continue;
                 }
-                Ok(None) => {}
+                Ok(None) => self.engine.unload_idle(Duration::from_secs(300)),
                 Err(e) => eprintln!("archive: {e:#}"),
             }
             let mut woken = lock(&self.wake.0);
@@ -340,12 +346,7 @@ impl App {
             }
             on_event(&e);
         })?;
-        let mut segs = segments(&words);
-        if let Some(rewrite) = keep.as_ref().and_then(|k| k.rewrite.as_ref())
-            && let (Some(first), Some(last)) = (segs.first(), segs.last())
-        {
-            segs = vec![Segment { start: first.start, end: last.end, text: rewrite(&join_words(&words)), para: true, words: vec![] }];
-        }
+        let segs = segments(&words);
         let Some(keep) = keep.filter(|_| !segs.is_empty()) else { return Ok(None) };
         let title: String = segs[0].text.split_whitespace().take(8).collect::<Vec<_>>().join(" ");
         let id = self.store.add(&NewItem { kind: keep.kind, title: &title, lang: &lang, media: None, owned: true, export: "" }, "working")?;
@@ -382,12 +383,8 @@ impl App {
     }
 }
 
-pub type Rewrite = Box<dyn Fn(&str) -> String + Send>;
-
 pub struct Keep {
     pub kind: &'static str,
     /// Also the recording, unless the settings say not to.
     pub audio: bool,
-    /// Turns the recognized text into what is kept.
-    pub rewrite: Option<Rewrite>,
 }

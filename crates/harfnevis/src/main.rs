@@ -18,7 +18,7 @@ struct Cli {
     /// Where models, settings and the archive are kept
     #[arg(long, env = "HARFNEVIS_DATA", global = true)]
     data: Option<PathBuf>,
-    /// CPU threads for recognition [default: up to 4]
+    /// CPU threads for recognition [default: up to 2]
     #[arg(long, env = "HARFNEVIS_THREADS", global = true)]
     threads: Option<usize>,
     #[command(subcommand)]

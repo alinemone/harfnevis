@@ -1,22 +1,24 @@
 @font-face { font-family: Vazirmatn; src: url(vazirmatn.woff2) format("woff2"); font-weight: 100 900 }
+html { background: transparent }
+/* One thin line of glass. Nothing moves while idle, so it costs no processor time. */
 body {
-  margin: 0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; padding: 8px 24px 10px; box-sizing: border-box;
-  background: #0e1517; color: #e6eff0; font: 17px/1.7 Vazirmatn, system-ui, sans-serif; user-select: none; cursor: move;
+  margin: 0; height: 100vh; box-sizing: border-box; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 9px;
+  background: linear-gradient(#26353ad9, #101a1dd9); border: 1px solid #ffffff2e; border-radius: 12px; box-shadow: inset 0 1px #ffffff24;
+  color: #eef5f5; font: 15px/1 Vazirmatn, system-ui, sans-serif; user-select: none; cursor: move;
 }
-#line { pointer-events: none; flex: 1; display: flex; align-items: center; gap: 18px; min-height: 0 }
-#foot { display: flex; gap: 6px; pointer-events: none }
-#modes { display: flex; gap: 6px; overflow: hidden; flex: 1; min-width: 0 }
-button { pointer-events: auto;  font: inherit; font-size: 13px; line-height: 24px; padding: 0 12px; border: 0; border-radius: 8px; background: #1f2c30; color: #93a7ac; cursor: pointer; white-space: nowrap }
-button:hover { color: #e6eff0 }
-#modes [aria-pressed=true] { background: #35b3b0; color: #06201f }
-#dot { flex: none; width: 18px; height: 18px; border-radius: 50%; background: #ef6b81; box-shadow: 0 0 0 calc(var(--level, 0) * 14px) #ef6b8140; transition: box-shadow .1s }
-.finishing #dot { background: #35b3b0; box-shadow: none }
-/* Two lines, with the newest words always in sight. */
-p { flex: 1; margin: 0; max-height: 58px; overflow: hidden; display: flex; flex-direction: column; justify-content: end; overflow-wrap: anywhere }
-#stop, #size { flex: none; width: 34px; padding: 0; font-size: 14px }
-#stop { color: #ef6b81 }
-/* Only a button: the dot (drag it), stop, and larger again. */
-.compact { flex-direction: row; align-items: center; gap: 12px; padding: 0 10px 0 18px }
-.compact #line { flex: none }
-.compact :is(#text, #modes) { display: none }
-.hint { color: #93a7ac }
+button { flex: none; width: 34px; height: 28px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: #ffffff1a; color: inherit; cursor: pointer }
+button:hover { background: #ffffff33 }
+svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
+.pause, .on .start { display: none }
+.on .pause { display: inline }
+.on #mic { background: #d93f5c; box-shadow: 0 0 0 calc(var(--level, 0) * 5px) #d93f5c59 }
+.finishing { cursor: default }
+.finishing #mic { opacity: .5 }
+#text { display: none; flex: 1; min-width: 0; pointer-events: none }
+/* One line whose end, the newest words, is always in sight. */
+.on #text, .finishing #text { display: flex; justify-content: flex-end; overflow: hidden; white-space: nowrap; line-height: 30px }
+/* Older words fade out before they reach the button; the text never touches either of them. */
+.on #text, .finishing #text { margin: 0 6px; contain: paint; -webkit-mask-image: linear-gradient(to left, transparent, #000 36px); mask-image: linear-gradient(to left, transparent, #000 36px) }
+.on #text[dir=ltr], .finishing #text[dir=ltr] { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px); mask-image: linear-gradient(to right, transparent, #000 36px) }
+#text.short.short.short { justify-content: flex-start; -webkit-mask-image: none; mask-image: none }
+.hint { color: #b4c5c8 }

@@ -8,7 +8,6 @@ use anyhow::Result;
 use harfnevis::app::{App, Dictation, Keep};
 use harfnevis::audio::level;
 use harfnevis::engine::Live;
-use harfnevis::sql;
 use harfnevis::text::join_words;
 use serde_json::json;
 
@@ -24,6 +23,8 @@ pub enum Command {
     Release,
     /// Start or stop, whatever the settings say about holding (tray menu).
     Toggle,
+    /// Finish what is being said, then press Enter in the program in front.
+    Send,
     /// Another mode was chosen in the settings or on the small window: go on in that one.
     Switch,
     Finished,
@@ -40,7 +41,7 @@ pub fn start(app: Arc<App>, overlay: impl Fn(bool) + Send + 'static) -> Result<S
 fn run(app: &Arc<App>, commands: &Receiver<Command>, me: &Sender<Command>, overlay: &dyn Fn(bool)) {
     // Some(Some(stop)): listening; Some(None): finishing the text.
     let mut active: Option<Option<Box<dyn FnOnce() + Send>>> = None;
-    let mut again = false;
+    let (mut again, mut enter) = (false, false);
     for c in commands {
         let settings = app.settings().dictation;
         let stop = match (&c, &active) {
@@ -50,6 +51,9 @@ fn run(app: &Arc<App>, commands: &Receiver<Command>, me: &Sender<Command>, overl
                     let _ = me.send(Command::Toggle);
                     continue;
                 }
+                if std::mem::take(&mut enter) {
+                    press_enter(app, &settings);
+                }
                 overlay(false);
                 app.send(json!({"type": "dictation", "state": "off"}));
                 continue;
@@ -58,6 +62,14 @@ fn run(app: &Arc<App>, commands: &Receiver<Command>, me: &Sender<Command>, overl
             (Command::Press(_), Some(_)) => !settings.hold,
             (Command::Release, Some(_)) => settings.hold,
             (Command::Toggle | Command::Switch, Some(_)) => true,
+            (Command::Send, Some(_)) => {
+                enter = true;
+                true
+            }
+            (Command::Send, None) => {
+                press_enter(app, &settings);
+                continue;
+            }
             (Command::Release | Command::Switch, None) => continue,
             (Command::Press(_) | Command::Toggle, None) => {
                 let mode = match c {
@@ -86,6 +98,12 @@ fn run(app: &Arc<App>, commands: &Receiver<Command>, me: &Sender<Command>, overl
     }
 }
 
+fn press_enter(app: &App, settings: &Dictation) {
+    if let Err(e) = Typist::new(settings.paste).and_then(|mut t| t.enter()) {
+        app.send(json!({"type": "notice", "text": format!("{e:#}")}));
+    }
+}
+
 fn begin(app: &Arc<App>, settings: Dictation, mode: String, me: Sender<Command>) -> Result<Box<dyn FnOnce() + Send>> {
     let capture = mic::open()?;
     let app = app.clone();
@@ -99,43 +117,23 @@ fn begin(app: &Arc<App>, settings: Dictation, mode: String, me: Sender<Command>)
 }
 
 fn dictate(app: &App, chunks: Receiver<Vec<f32>>, settings: &Dictation, mode: &str) -> Result<()> {
-    let sql = mode == "sql";
-    let mut opt = app.recognition(if sql { "en" } else { mode });
-    let names = opt.vocabulary.clone();
-    if sql {
-        opt.vocabulary = sql::spoken_names(&names);
-        opt.vocabulary.extend(sql::VOCABULARY.iter().map(ToString::to_string));
-    }
-    let rewrite = move |text: &str| if sql { sql::from_speech(text, &names) } else { text.trim_start().to_string() };
-    // While the shortcut is held, typing would mix with it; and a query is only clear as a whole ("greater than ...
-    // or equal to"). Then everything comes at the end.
-    let at_end = settings.hold || sql;
+    // While the shortcut is held, typing would mix with it: everything comes at the end.
+    let at_end = settings.hold;
     let mut typist = Typist::new(settings.paste)?;
     let quiet = AtomicU32::new(0);
     let audio = chunks.into_iter().take_while(|c| {
         app.send(json!({"type": "dictation", "state": "level", "level": level(c)}));
         quiet.fetch_add(1, Ordering::Relaxed) < FORGOTTEN
     });
-    // With automatic language, a query is recognized as one; what follows it belongs to it, until another language.
-    let (auto, mut query) = (mode == "auto", false);
-    let names_too = app.settings().vocabulary;
     let (mut all, mut written, mut problem) = (String::new(), 0, None);
-    let keep = settings.save.then_some(Keep { kind: "dictation", audio: false, rewrite: if sql { Some(Box::new(rewrite.clone())) } else { None } });
-    app.live(audio, &opt, keep, |e| match e {
+    let keep = settings.save.then_some(Keep { kind: "dictation", audio: false });
+    app.live(audio, &app.recognition(mode), keep, |e| match e {
         Live::Partial { words } => {
             quiet.store(0, Ordering::Relaxed);
-            app.send(json!({"type": "dictation", "state": "text", "text": rewrite(&format!("{}{}", if at_end { &all } else { "" }, join_words(words)))}));
+            app.send(json!({"type": "dictation", "state": "text", "text": format!("{all}{}", join_words(words)).trim_start()}));
         }
         Live::Commit { words } => {
-            let said = join_words(words);
-            let english = said.is_ascii();
-            query = auto && english && (query || sql::is_query(&said));
-            if query {
-                all.push(' ');
-                all.push_str(&sql::from_speech(&said, &names_too));
-            } else {
-                all.push_str(&said);
-            }
+            all.push_str(&join_words(words));
             if written == 0 {
                 all = all.trim_start().to_string();
             }
@@ -148,9 +146,6 @@ fn dictate(app: &App, chunks: Receiver<Vec<f32>>, settings: &Dictation, mode: &s
     })?;
     if let Some(e) = problem {
         return Err(e);
-    }
-    if sql {
-        all = rewrite(&all);
     }
     // A space, so that the next dictation can follow directly.
     if !all.is_empty() {
@@ -166,7 +161,7 @@ mod tests {
     use super::*;
 
     /// The whole way from the shortcut to the typed text. Needs HARFNEVIS_TEST_DATA (a data folder with models) and
-    /// HARFNEVIS_TEST_SAY (recordings: fa.wav, sql.wav); skipped without them.
+    /// HARFNEVIS_TEST_SAY (a folder with fa.wav); skipped without them.
     #[test]
     fn shortcut_to_text() {
         let (Some(data), Some(say)) = (std::env::var_os("HARFNEVIS_TEST_DATA"), std::env::var_os("HARFNEVIS_TEST_SAY")) else { return };
@@ -189,8 +184,7 @@ mod tests {
             }
             panic!("never {state}");
         };
-        let query = "select * from users where id = 5 ";
-        for (file, mode, hold, want) in [("sql.wav", "sql", false, query), ("sql.wav", "auto", false, query), ("sql.wav", "sql", true, query), ("fa.wav", "auto", false, "این سند"), ("fa.wav", "fa", true, "این سند")] {
+        for (file, mode, hold, send) in [("fa.wav", "auto", false, false), ("fa.wav", "fa", true, false), ("fa.wav", "fa", false, true)] {
             let _ = std::fs::remove_file(&out);
             // SAFETY: the only test of this program that uses the environment.
             unsafe {
@@ -203,11 +197,11 @@ mod tests {
             commands.send(Command::Press(Some(mode.into()))).unwrap();
             wait("listening");
             std::thread::sleep(Duration::from_secs(6));
-            commands.send(if hold { Command::Release } else { Command::Press(None) }).unwrap();
+            commands.send(if send { Command::Send } else if hold { Command::Release } else { Command::Press(None) }).unwrap();
             wait("off");
             let typed = std::fs::read_to_string(&out).unwrap_or_default();
             println!("{file} {mode} hold={hold}: {typed}");
-            assert!(typed.starts_with(want) && typed.ends_with(' '), "{typed:?}");
+            assert!(typed.starts_with("این سند") && typed.ends_with(if send { " \n" } else { " " }), "{typed:?}");
         }
         // Another mode chosen while speaking: it goes on in that one.
         commands.send(Command::Press(Some("fa".into()))).unwrap();

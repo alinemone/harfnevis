@@ -25,8 +25,9 @@ const VOCABULARY_SCORE: f32 = tinyasr::DEFAULT_CONTEXT_SCORE;
 pub struct Engine {
     dir: PathBuf,
     threads: usize,
-    loaded: Mutex<HashMap<String, Arc<Models>>>,
-    lid: Mutex<Option<Arc<lid::Model>>>,
+    /// With the time of the last use.
+    loaded: Mutex<HashMap<String, (Arc<Models>, Instant)>>,
+    lid: Mutex<Option<(Arc<lid::Model>, Instant)>>,
     downloading: Mutex<()>,
 }
 
@@ -61,8 +62,8 @@ pub fn model_for(lang: &str) -> Option<&'static str> {
 impl Engine {
     pub fn new(dir: PathBuf, threads: Option<usize>) -> Result<Engine> {
         std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
-        // The fast physical cores are what helps, and more than 4 threads do not.
-        let threads = threads.unwrap_or_else(|| (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(1, 4));
+        // More threads are a little faster, but take the processor from what else the user is doing.
+        let threads = threads.unwrap_or_else(|| (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).clamp(1, 2));
         Ok(Engine { dir, threads, loaded: Default::default(), lid: Default::default(), downloading: Default::default() })
     }
 
@@ -165,6 +166,15 @@ impl Engine {
         Ok(())
     }
 
+    /// Frees the models that nobody has used for a while; the next use loads them again in a moment.
+    pub fn unload_idle(&self, after: Duration) {
+        lock(&self.loaded).retain(|_, (m, used)| Arc::strong_count(m) > 1 || used.elapsed() < after);
+        let mut lid = lock(&self.lid);
+        if lid.as_ref().is_some_and(|(m, used)| Arc::strong_count(m) == 1 && used.elapsed() >= after) {
+            *lid = None;
+        }
+    }
+
     pub fn remove(&self, id: &str) -> Result<()> {
         if !self.installed().iter().any(|i| i == id) {
             bail!("the model '{id}' is not installed");
@@ -184,7 +194,8 @@ impl Engine {
             .max_by_key(|id| (model_for(&b) == Some(id.as_str()), Reverse(id.len())))
             .ok_or_else(|| anyhow!("no model is installed for the language '{lang}' (installed: {})", self.languages().join(", ")))?;
         let mut loaded = lock(&self.loaded);
-        if let Some(m) = loaded.get(id) {
+        if let Some((m, used)) = loaded.get_mut(id) {
+            *used = Instant::now();
             return Ok(m.clone());
         }
         let mut m = Models::load_file(self.dir.join(format!("{id}.tzf")), self.dir.join(VAD)).map_err(|e| anyhow!("model {id}: {e}"))?;
@@ -194,19 +205,20 @@ impl Engine {
         }
         m.set_threads(self.threads);
         let m = Arc::new(m);
-        loaded.insert(id.clone(), m.clone());
+        loaded.insert(id.clone(), (m.clone(), Instant::now()));
         Ok(m)
     }
 
     fn lid(&self) -> Result<Arc<lid::Model>> {
         let mut slot = lock(&self.lid);
-        if let Some(m) = &*slot {
+        if let Some((m, used)) = &mut *slot {
+            *used = Instant::now();
             return Ok(m.clone());
         }
         let mut m = lid::Model::from_file(self.dir.join(LID)).map_err(|e| anyhow!("{LID}: {e}"))?;
         m.set_vad(&std::fs::read(self.dir.join(VAD))?).map_err(|e| anyhow!("{VAD}: {e}"))?;
         m.set_threads(self.threads);
-        Ok(slot.insert(Arc::new(m)).clone())
+        Ok(slot.insert((Arc::new(m), Instant::now())).0.clone())
     }
 
     /// Which installed language is spoken; None without speech.
@@ -332,7 +344,7 @@ impl Engine {
         loop {
             let models = self.models(&lang)?;
             let start = Instant::now();
-            let options = Options { clock: Some(Box::new(move || start.elapsed().as_secs_f64())), ..Default::default() };
+            let options = Options { clock: Some(Box::new(move || start.elapsed().as_secs_f64())), low_cpu: true, ..Default::default() };
             let mut s = Session::new(&models, &lang, options).map_err(|e| anyhow!(e))?;
             if !opt.vocabulary.is_empty() {
                 s.set_context_phrases(&opt.phrases(), VOCABULARY_SCORE);

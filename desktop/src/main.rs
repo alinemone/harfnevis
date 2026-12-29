@@ -24,8 +24,9 @@ use dictation::Command;
 
 /// Fixed, so that other programs can be set up to use it.
 const PORT: u16 = 8178;
-const OVERLAY: (f64, f64) = (520.0, 136.0);
-const OVERLAY_SMALL: (f64, f64) = (148.0, 52.0);
+/// The small bar: two buttons, and a line of text while listening.
+const BAR: (f64, f64) = (96.0, 40.0);
+const BAR_LISTENING: (f64, f64) = (400.0, 40.0);
 
 type Commands = Mutex<Sender<Command>>;
 /// The mouse buttons in use as shortcuts.
@@ -37,12 +38,50 @@ fn send(app: &AppHandle, c: Command) {
     }
 }
 
-fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+/// The main window exists only while it is open: a hidden web page would still take a lot of memory.
+fn open_main(handle: &AppHandle) -> Result<(), Box<dyn Error>> {
+    if let Some(w) = handle.get_webview_window("main") {
+        w.unminimize()?;
+        w.show()?;
+        w.set_focus()?;
+        return Ok(());
     }
+    let downloads = handle.path().download_dir().ok();
+    let notices = handle.state::<Arc<App>>().inner().clone();
+    WebviewWindowBuilder::new(handle, "main", page(handle, "")?)
+        .title("Harfnevis")
+        .inner_size(1080.0, 760.0)
+        .min_inner_size(380.0, 480.0)
+        .disable_drag_drop_handler() // the page takes dropped files itself
+        .on_download(move |_, e| {
+            match e {
+                DownloadEvent::Requested { destination, .. } => {
+                    if let (Some(dir), Some(name)) = (&downloads, destination.file_name().map(ToOwned::to_owned)) {
+                        *destination = dir.join(name);
+                    }
+                }
+                DownloadEvent::Finished { path: Some(p), success: true, .. } => notices.send(json!({"type": "notice", "text": p.to_string_lossy()})),
+                _ => {}
+            }
+            true
+        })
+        .build()?;
+    Ok(())
+}
+
+fn page(handle: &AppHandle, path: &str) -> Result<WebviewUrl, Box<dyn Error>> {
+    Ok(WebviewUrl::External(format!("http://{}/{path}", *handle.state::<SocketAddr>()).parse()?))
+}
+
+/// From a menu or another start of the program. On its own thread: building a window waits for the event loop, which
+/// is what calls here.
+fn show_main(handle: &AppHandle) {
+    let handle = handle.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = open_main(&handle) {
+            eprintln!("window: {e}");
+        }
+    });
 }
 
 /// Where the small window was put by the program, to tell when the user moves it.
@@ -56,22 +95,23 @@ fn overlay_file(app: &App) -> std::path::PathBuf {
 fn keep_position(handle: &AppHandle, app: &App) {
     let Some(at) = handle.get_webview_window("overlay").and_then(|w| w.outer_position().ok()) else { return };
     if *handle.state::<Placed>().lock().unwrap_or_else(|e| e.into_inner()) != Some(at)
+        && handle.get_webview_window("overlay").is_some_and(|w| w.is_visible().unwrap_or(false))
         && let Err(e) = std::fs::write(overlay_file(app), json!([at.x, at.y]).to_string())
     {
         eprintln!("overlay position: {e}");
     }
 }
 
-/// Where the user left it, or in the lower right corner of the screen the mouse is on. It never takes the focus from
+/// Shows the bar where the user left it, or in the lower right corner of the screen the mouse is on. It never takes the focus from
 /// the program being typed into.
-fn show_overlay(handle: &AppHandle, app: &App, visible: bool) {
+fn show_overlay(handle: &AppHandle, app: &App, listening: bool) {
     let Some(w) = handle.get_webview_window("overlay") else { return };
-    if !visible {
-        keep_position(handle, app);
+    keep_position(handle, app);
+    if !listening && !app.settings().dictation.bar {
         let _ = w.hide();
         return;
     }
-    let size = if app.settings().dictation.compact { OVERLAY_SMALL } else { OVERLAY };
+    let size = if listening { BAR_LISTENING } else { BAR };
     let monitor = |x: f64, y: f64| handle.monitor_from_point(x, y).ok().flatten();
     let kept: Option<(i32, i32)> = std::fs::read(overlay_file(app)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     // A screen that is gone does not count.
@@ -117,7 +157,7 @@ fn set_shortcuts(handle: &AppHandle, app: &App, d: &Dictation) {
 
 fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
     let handle = tauri.handle().clone();
-    let app = App::open(std::env::var_os("HARFNEVIS_DATA").map_or_else(default_data_dir, Into::into), None)?;
+    let app: Arc<App> = App::open(std::env::var_os("HARFNEVIS_DATA").map_or_else(default_data_dir, Into::into), None)?;
     app.start()?;
 
     // The window shows the same web app that a server has.
@@ -137,40 +177,30 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let page = |path: &str| -> Result<WebviewUrl, Box<dyn Error>> { Ok(WebviewUrl::External(format!("http://{addr}/{path}").parse()?)) };
-    let downloads = handle.path().download_dir().ok();
-    let notices = app.clone();
-    WebviewWindowBuilder::new(tauri, "main", page("")?)
+    tauri.manage(addr);
+    tauri.manage(app.clone());
+    if !std::env::args().any(|a| a == "--hidden") {
+        open_main(&handle)?;
+    }
+    let bar = WebviewWindowBuilder::new(tauri, "overlay", page(&handle, "overlay.html")?)
         .title("Harfnevis")
-        .inner_size(1080.0, 760.0)
-        .min_inner_size(380.0, 480.0)
-        .visible(!std::env::args().any(|a| a == "--hidden"))
-        .disable_drag_drop_handler() // the page takes dropped files itself
-        .on_download(move |_, e| {
-            match e {
-                DownloadEvent::Requested { destination, .. } => {
-                    if let (Some(dir), Some(name)) = (&downloads, destination.file_name().map(ToOwned::to_owned)) {
-                        *destination = dir.join(name);
-                    }
-                }
-                DownloadEvent::Finished { path: Some(p), success: true, .. } => notices.send(json!({"type": "notice", "text": p.to_string_lossy()})),
-                _ => {}
-            }
-            true
-        })
-        .build()?;
-    WebviewWindowBuilder::new(tauri, "overlay", page("overlay.html")?)
-        .title("Harfnevis")
-        .inner_size(OVERLAY.0, OVERLAY.1)
+        .inner_size(BAR.0, BAR.1)
         .decorations(false)
+        .transparent(true)
         .resizable(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .visible_on_all_workspaces(true)
         .focused(false)
         .focusable(false)
-        .visible(false)
-        .build()?;
+        .visible(false);
+    // Only here the system blurs what is behind a window without the focus; elsewhere it is plainly translucent.
+    #[cfg(target_os = "macos")]
+    let bar = {
+        use tauri::window::{Effect, EffectState, EffectsBuilder};
+        bar.effects(EffectsBuilder::new().effect(Effect::HudWindow).state(EffectState::Active).radius(12.0).build())
+    };
+    bar.build()?;
 
     tauri.manage::<Placed>(Mutex::default());
     let (overlay, shown) = (handle.clone(), app.clone());
@@ -178,6 +208,7 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
     tauri.manage::<Commands>(Mutex::new(commands));
     tauri.manage::<MouseGrabs>(Mutex::default());
 
+    show_overlay(&handle, &app, false);
     let mut current = app.settings();
     set_shortcuts(&handle, &app, &current.dictation);
     let (h, a) = (handle.clone(), app.clone());
@@ -186,8 +217,8 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match events.recv().await {
-                Ok(e) if e["type"] == "toggle_dictation" => {
-                    send(&h, Command::Toggle);
+                Ok(e) if e["type"] == "dictation_command" => {
+                    send(&h, if e["command"] == "send" { Command::Send } else { Command::Toggle });
                     continue;
                 }
                 Ok(e) if e["type"] != "settings" => continue,
@@ -201,9 +232,8 @@ fn setup(tauri: &mut tauri::App) -> Result<(), Box<dyn Error>> {
             if new.dictation.mode != current.dictation.mode {
                 send(&h, Command::Switch);
             }
-            if new.dictation.compact != current.dictation.compact && h.get_webview_window("overlay").is_some_and(|w| w.is_visible().unwrap_or(false)) {
-                keep_position(&h, &a);
-                show_overlay(&h, &a, true);
+            if new.dictation.bar != current.dictation.bar {
+                show_overlay(&h, &a, false);
             }
             current = new;
         }
@@ -249,17 +279,29 @@ fn tray(tauri: &tauri::App) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Whatever the user is doing goes first: recognition must not make the computer feel slow.
+fn be_modest() {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass};
+        // SAFETY: a plain Win32 call on this process.
+        unsafe { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS) };
+    }
+}
+
 fn main() {
+    be_modest();
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(setup)
         .on_window_event(|w, e| {
-            // Closing the window keeps the shortcut alive; the tray menu quits.
-            if let WindowEvent::CloseRequested { api, .. } = e {
+            // Closing the main window leaves the shortcut and the bar; the tray menu quits.
+            if let WindowEvent::CloseRequested { api, .. } = e
+                && w.label() == "overlay"
+            {
                 api.prevent_close();
-                let _ = w.hide();
             }
         })
         .run(tauri::generate_context!());

@@ -596,7 +596,6 @@ function settings() {
   }
   const modeSelect = (value, chosen) => {
     const m = languageSelect(S.languages, '', ['', t('s_mode_same')])
-    if (S.languages.includes('en')) m.append(h('option', { value: 'sql' }, t('sql')))
     m.value = value
     m.onchange = () => chosen(m.value)
     return m
@@ -608,7 +607,7 @@ function settings() {
     const change = (i, c) => setShortcuts(list.map((x, k) => (k === i ? { ...x, ...c } : x)))
     shortcuts.replaceChildren(...list.map((x, i) => h('div.row', null, hotkeyBox(x.hotkey, hotkey => change(i, { hotkey })), modeSelect(x.mode, mode => change(i, { mode })),
       iconButton('trash', t('remove'), () => setShortcuts(list.filter((_, k) => k !== i))))),
-    h('div.row', null, hotkeyBox('', hotkey => setShortcuts([...list, { hotkey, mode: S.languages.includes('en') ? 'sql' : '' }])), h('span.dim.small', null, t('s_hotkey_more'))))
+    h('div.row', null, hotkeyBox('', hotkey => setShortcuts([...list, { hotkey, mode: '' }])), h('span.dim.small', null, t('s_hotkey_more'))))
   }
   paintShortcuts()
 
@@ -616,10 +615,9 @@ function settings() {
     S.desktop && card(t('s_dict'), t('s_dict_hint'),
       h('div.row', null, hotkeyBox(s.dictation.hotkey, hotkey => dictate({ hotkey })), modeSelect(s.dictation.mode, mode => dictate({ mode }))),
       h('p.dim.small', null, t('s_hotkey_hint')), shortcuts,
-      S.languages.includes('en') && h('p.dim.small', null, t('sql_hint'), ' ', h('code', null, 'select star from users where id equals five'), ' ← ', h('code', null, 'select * from users where id = 5')),
       check(s.dictation.hold, t('s_hold'), null, v => dictate({ hold: v })),
       check(s.dictation.paste, t('s_paste'), t('s_paste_hint'), v => dictate({ paste: v })),
-      check(s.dictation.compact, t('s_compact'), t('s_compact_hint'), v => dictate({ compact: v })),
+      check(s.dictation.bar, t('s_bar'), t('s_bar_hint'), v => dictate({ bar: v })),
       check(s.dictation.save, t('s_dict_save'), null, v => dictate({ save: v }))),
     card(t('s_lang'), t('s_lang_hint'), h('div', null, lang)),
     card(t('s_vocab'), t('s_vocab_hint'), vocab),

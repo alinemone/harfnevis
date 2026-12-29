@@ -4,8 +4,7 @@ Private, offline speech to text for 75 languages. Speak into any program, transc
 
 Speech recognition by [tinyasr](https://github.com/dkaraush/tinyasr).
 
-- **Dictate anywhere** (desktop): press `Ctrl+Alt+Space` in any program, speak, press again. The text is typed at the cursor. The shortcut can be any keys or a middle or side mouse button, and more shortcuts can have a language of their own.
-- **Say SQL**: "select star from users where id equals five" is typed as `select * from users where id = 5`.
+- **Dictate anywhere** (desktop): press `Ctrl+Alt+Space` in any program, speak, press again. The text is typed at the cursor. The shortcut can be any keys or a middle or side mouse button, and more shortcuts can have a language of their own. A thin bar on the screen starts, stops, and sends the text with Enter.
 - **Live text** while you speak, in the app or a browser.
 - **Files**: mp3, m4a, ogg/opus voice messages, wav, flac, webm, mp4, mkv and more, to text or subtitles (SRT, VTT).
 - **Archive**: search all transcripts, click a word to hear it, correct the text.

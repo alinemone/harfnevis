@@ -6,7 +6,6 @@ pub mod catalog;
 pub mod engine;
 pub mod resample;
 pub mod server;
-pub mod sql;
 pub mod store;
 pub mod text;
 

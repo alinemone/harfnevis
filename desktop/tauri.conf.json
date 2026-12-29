@@ -3,7 +3,7 @@
   "productName": "Harfnevis",
   "identifier": "io.github.alinemone.harfnevis",
   "build": { "frontendDist": "http://127.0.0.1:8178" },
-  "app": { "windows": [], "security": { "csp": null } },
+  "app": { "windows": [], "macOSPrivateApi": true, "security": { "csp": null } },
   "bundle": {
     "active": true,
     "targets": "all",

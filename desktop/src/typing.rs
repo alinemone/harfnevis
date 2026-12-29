@@ -65,6 +65,15 @@ impl Typist {
         if self.paste { self.paste(text) } else { self.enigo.text(text).map_err(|e| anyhow!("cannot type: {e}")) }
     }
 
+    /// Sends what was written, in a chat.
+    pub fn enter(&mut self) -> Result<()> {
+        #[cfg(debug_assertions)]
+        if std::env::var_os("HARFNEVIS_TYPE_FILE").is_some() {
+            return self.write("\n");
+        }
+        self.enigo.key(Key::Return, Direction::Click).map_err(|e| anyhow!("cannot press Enter: {e}"))
+    }
+
     fn paste(&mut self, text: &str) -> Result<()> {
         let mut clipboard = arboard::Clipboard::new()?;
         let before = clipboard.get_text().ok();

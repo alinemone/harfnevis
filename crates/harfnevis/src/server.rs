@@ -101,7 +101,7 @@ pub fn router(app: Arc<App>, config: Config) -> Router {
         .route("/api/state", get(state))
         .route("/api/settings", put(set_settings))
         .route("/api/events", get(events))
-        .route("/api/dictation/toggle", post(toggle_dictation))
+        .route("/api/dictation/{command}", post(dictation_command))
         .route("/api/items", get(items).post(upload))
         .route("/api/items/{id}", get(one_item).patch(rename).delete(delete_item))
         .route("/api/items/{id}/segments/{n}", patch(edit_segment))
@@ -262,9 +262,9 @@ async fn events(State(s): S) -> Sse<impl Stream<Item = Result<Event, Infallible>
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
-/// Starts or stops dictation in the desktop app, which listens for this event.
-async fn toggle_dictation(State(s): S) -> Json<Value> {
-    s.app.send(json!({"type": "toggle_dictation"}));
+/// "toggle" starts or stops dictation in the desktop app, "send" also presses Enter; the app listens for this event.
+async fn dictation_command(State(s): S, Path(command): Path<String>) -> Json<Value> {
+    s.app.send(json!({"type": "dictation_command", "command": command}));
     Json(json!({}))
 }
 
@@ -452,7 +452,7 @@ async fn live_socket(s: Arc<Shared>, q: LiveQuery, mut ws: WebSocket) {
     };
     let app = s.app.clone();
     std::thread::spawn(move || {
-        let keep = q.save.then_some(Keep { kind: "live", audio: true, rewrite: None });
+        let keep = q.save.then_some(Keep { kind: "live", audio: true });
         let (events, levels) = (tx.clone(), tx.clone());
         let chunks = chunks.into_iter().inspect(|c| {
             if q.native {
