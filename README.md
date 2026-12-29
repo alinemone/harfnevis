@@ -19,18 +19,94 @@ Speech recognition by [tinyasr](https://github.com/dkaraush/tinyasr).
 
 Downloads for every system are on the [releases page](https://github.com/alinemone/harfnevis/releases).
 
-| | |
+| System | File |
 |---|---|
 | Windows | `Harfnevis_…_x64-setup.exe` |
-| macOS | `Harfnevis_…_universal.dmg` |
-| Linux | `.AppImage`, `.deb` or `.rpm` |
+| macOS 11 or newer, Apple silicon (M series) and Intel | `Harfnevis_…_universal.dmg` |
+| Ubuntu 22.04 or newer, Debian 12 or newer | `Harfnevis_…_amd64.deb` (ARM: `arm64`) |
+| Fedora and similar | `Harfnevis-…x86_64.rpm` (ARM: `aarch64`) |
+| Other Linux | `Harfnevis_…_amd64.AppImage` (ARM: `aarch64`) |
 | Server or terminal | `harfnevis-server-…` for your system: one file, nothing else needed |
+
+[راهنمای نصب به فارسی](#نصب-به-فارسی)
+
+### Windows
+
+Open the file and follow the installer. If Windows shows a blue warning, choose *More info*, then *Run anyway*: the installer has no paid certificate.
+
+### macOS
+
+1. Open the `.dmg` and drag Harfnevis into *Applications*.
+2. The app has no paid Apple signature, so macOS blocks it, or says that it is damaged. Run this once in *Terminal*, only for a file you downloaded from the releases page above:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Harfnevis.app
+   ```
+
+3. Open Harfnevis from *Applications* and allow the microphone when asked.
+4. To type into other programs, turn Harfnevis on in *System Settings → Privacy & Security → Accessibility*, then quit and open it again. If typing stops after an update, remove it from that list and add it again.
+
+### Linux
+
+In the folder of the downloaded file:
+
+```bash
+sudo apt install ./Harfnevis_*.deb           # Ubuntu, Debian
+sudo dnf install ./Harfnevis-*.rpm           # Fedora
+chmod +x Harfnevis_*.AppImage && ./Harfnevis_*.AppImage    # others, without installing
+```
+
+If the AppImage does not start and mentions FUSE, install `libfuse2` (`libfuse2t64` on Ubuntu 24.04 and newer).
+
+Dictation into other programs needs X11: with Wayland, choose the "Xorg" session on the login screen if there is one.
+
+### After installing
 
 The app downloads the model for your language at the first start (about 35 MB). After that it works offline.
 
 The desktop app looks for a new version at the start and once a day, and installs it when you click. That is its only connection besides model downloads.
 
-The installers are not signed with a paid certificate yet, so Windows and macOS warn at the first start. On macOS, allow the microphone and, for dictation, *Accessibility* in the privacy settings. On Linux, dictation needs X11.
+<div dir="rtl">
+
+### نصب به فارسی
+
+فایل سیستم خودتان را از [صفحهٔ انتشارها](https://github.com/alinemone/harfnevis/releases) بگیرید.
+
+**ویندوز:** فایل `x64-setup.exe` را باز کنید. اگر پنجرهٔ آبی هشدار آمد، اول More info و بعد Run anyway را بزنید.
+
+**مک (سری M و اینتل):**
+
+1. فایل `universal.dmg` را باز کنید و Harfnevis را داخل پوشهٔ Applications بکشید.
+2. برنامه امضای پولی اپل ندارد، پس مک جلویش را می‌گیرد یا می‌گوید خراب است. فقط برای فایلی که از همین صفحه گرفته‌اید، یک بار این دستور را در Terminal بزنید:
+
+</div>
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Harfnevis.app
+```
+
+<div dir="rtl">
+
+3. برنامه را از Applications باز کنید و اجازهٔ میکروفون را بدهید.
+4. برای تایپ در برنامه‌های دیگر، در System Settings ← Privacy & Security ← Accessibility حرف‌نویس را روشن کنید، بعد برنامه را ببندید و دوباره باز کنید. اگر بعد از به‌روزرسانی تایپ نکرد، آن را از این فهرست حذف و دوباره اضافه کنید.
+
+**لینوکس:** در پوشهٔ فایل دانلودشده، دستور مربوط به سیستم خود را بزنید:
+
+</div>
+
+```bash
+sudo apt install ./Harfnevis_*.deb           # Ubuntu, Debian
+sudo dnf install ./Harfnevis-*.rpm           # Fedora
+chmod +x Harfnevis_*.AppImage && ./Harfnevis_*.AppImage    # others
+```
+
+<div dir="rtl">
+
+تایپ در برنامه‌های دیگر روی لینوکس به X11 نیاز دارد. اگر سیستم شما Wayland است و در صفحهٔ ورود گزینهٔ Xorg هست، آن را انتخاب کنید.
+
+بار اول، برنامه مدل زبان شما را دانلود می‌کند (حدود ۳۵ مگابایت) و بعد از آن بدون اینترنت کار می‌کند.
+
+</div>
 
 ## Server
 
