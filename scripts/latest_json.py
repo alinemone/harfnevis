@@ -23,6 +23,8 @@ for sig in Path(folder).glob("*.sig"):
             for t in targets:
                 platforms[t] = {"signature": sig.read_text().strip(), "url": f"https://github.com/{repo}/releases/download/{tag}/{name}"}
 missing = {t for ts in ENDS.values() for t in ts} - platforms.keys()
+if not platforms:
+    sys.exit("no signed updates")
 if missing:
-    sys.exit(f"no signed update for: {', '.join(sorted(missing))}")
+    print(f"no signed update for: {', '.join(sorted(missing))}", file=sys.stderr)
 print(json.dumps({"version": tag.removeprefix("v"), "platforms": platforms}, indent=1))

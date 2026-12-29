@@ -1,4 +1,4 @@
-# Push a tag like v0.1.0: builds everything into a draft release and publishes it when all parts are there.
+# Push a tag like v0.1.0: the release becomes public with the first finished build, and every other system is added when it is ready.
 name: Release
 on:
   push:
@@ -51,6 +51,7 @@ jobs:
           rm -f "$name"/*.d "$name"/*.pdb
           if [ "$RUNNER_OS" = Windows ]; then 7z a "$name.zip" "$name"; else tar czf "$name.tar.gz" "$name"; fi
           gh release upload "$GITHUB_REF_NAME" "$name".* --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false
 
   desktop:
     needs: release
@@ -80,6 +81,7 @@ jobs:
           (cd desktop && npx --yes @tauri-apps/cli@2 build ${{ matrix.args }})
           find target -path '*/release/bundle/*' -type f -name 'Harfnevis*' \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.app.tar.gz' -o -name '*.sig' \) -print0 |
             xargs -0 -I{} gh release upload "$GITHUB_REF_NAME" {} --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false
 
   docker:
     needs: release
@@ -105,8 +107,10 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
-  publish:
-    needs: [server, desktop]
+  # Also when a system failed: the others get their update. Rerunning the failed job runs this again.
+  updates:
+    needs: desktop
+    if: ${{ !cancelled() && needs.desktop.result != 'skipped' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -115,8 +119,5 @@ jobs:
           gh release download "$GITHUB_REF_NAME" -p '*.sig' -D sigs
           python3 scripts/latest_json.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" sigs > latest.json
           gh release upload "$GITHUB_REF_NAME" latest.json --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - run: gh release edit "$GITHUB_REF_NAME" --draft=false --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
